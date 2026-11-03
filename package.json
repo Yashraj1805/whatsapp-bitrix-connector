@@ -1,0 +1,14 @@
+{
+  "name": "whatsapp-bitrix-connector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connects TSG's own WhatsApp platform to Bitrix24: creates a Lead per WhatsApp contact, sends a welcome template for brand-new leads, and keeps a Bitrix field in sync with the full chat history. No external dependencies — plain Node (18+) http server and global fetch.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "backfill": "node scripts/backfill.mjs"
+  }
+}

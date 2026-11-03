@@ -1,0 +1,94 @@
+import { createServer } from "node:http";
+import { whatsAppConfig } from "./whatsapp.mjs";
+import { bitrixConfig } from "./bitrix.mjs";
+import { verifyWebhookSignature } from "./verify.mjs";
+import { handleMessageReceived, handleMessageSent } from "./handlers.mjs";
+
+const PORT = Number(process.env.PORT || 3100);
+
+/**
+ * POST /webhooks/whatsapp-bitrix/:company — deliveries from TSG's own
+ * WhatsApp platform, one URL per company (gt / hh / acr). Subscribe to
+ * "Message Received", "Session Message Sent" and "Template Message Sent"
+ * in that platform's Settings → Webhooks (not "New Contact Message" —
+ * its docs warn that fires in addition to Message Received for the same
+ * first message, which would double-process it here).
+ *
+ * This connector only talks to the WhatsApp platform and Bitrix24; it has
+ * no database of its own and keeps no state beyond what's in Bitrix.
+ */
+async function handleWebhook(req, res, company) {
+  const code = company.toUpperCase();
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  if (!waCfg || !waCfg.webhookSecret || !bxCfg) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "This company's connector isn't configured" }));
+    return;
+  }
+
+  const raw = await readBody(req);
+  const signed = verifyWebhookSignature(waCfg.webhookSecret, raw, req.headers["x-tsg-timestamp"], req.headers["x-tsg-signature"]);
+  if (!signed) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Bad signature" }));
+    return;
+  }
+
+  let evt;
+  try {
+    evt = JSON.parse(raw);
+  } catch {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Body must be JSON" }));
+    return;
+  }
+
+  try {
+    if (evt.event === "message.received") await handleMessageReceived(waCfg, bxCfg, evt);
+    else if (evt.event === "session_message.sent" || evt.event === "template_message.sent") await handleMessageSent(waCfg, bxCfg, evt);
+    // Every other subscribed event is accepted but not acted on.
+  } catch (err) {
+    console.error("whatsapp-bitrix webhook", evt.event, err);
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Processing failed" })); // non-2xx -> they retry
+    return;
+  }
+
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ received: true }));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => resolve(data));
+    req.on("error", reject);
+  });
+}
+
+const server = createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/healthz") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  const match = req.method === "POST" && req.url.match(/^\/webhooks\/whatsapp-bitrix\/([a-zA-Z]+)\/?$/);
+  if (match) {
+    handleWebhook(req, res, match[1]).catch((err) => {
+      console.error("unhandled webhook error", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Internal error" }));
+    });
+    return;
+  }
+
+  res.writeHead(404, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: "Not found" }));
+});
+
+server.listen(PORT, () => {
+  console.log(`whatsapp-bitrix-connector listening on :${PORT}`);
+});
