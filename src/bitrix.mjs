@@ -150,9 +150,11 @@ export async function upsertChatComment(cfg, leadId, transcript, chatUrl) {
   // renders an actual clickable button via crm.activity.configurable.add,
   // which requires a registered local/Marketplace app (OAuth, placement,
   // event handlers), not a webhook call (fails with ERROR_WRONG_CONTEXT).
-  // This is the closest a plain-text comment gets: an auto-linked URL made
-  // to stand out like a button, on its own line.
-  const header = chatUrl ? `▶ OPEN LIVE CHAT ▶  ${chatUrl}\n\n` : "";
+  // Confirmed live against a real lead's timeline: crm.timeline.comment does
+  // render [URL=][/URL] BBCode, so the raw link can hide behind a short
+  // label instead of showing the full URL as text — the closest a plain
+  // comment gets to looking like a button.
+  const header = chatUrl ? `[URL=${chatUrl}]▶ OPEN LIVE CHAT ▶[/URL]\n\n` : "";
   const comment = stripNonBmp(`${CHAT_COMMENT_MARKER}\n${header}${transcript}`);
   const existingId = await findChatCommentId(cfg, leadId);
   if (existingId) {
