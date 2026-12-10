@@ -11,9 +11,17 @@
  */
 
 import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, sendTemplate } from "./whatsapp.mjs";
-import { bitrixConfig, listLeadStatuses, getLeadForStageCheck, bitrixOrigin } from "./bitrix.mjs";
+import {
+  bitrixConfig,
+  listLeadStatuses,
+  getLeadForStageCheck,
+  getLeadDetails,
+  getLeadFieldDefs,
+  bitrixOrigin,
+} from "./bitrix.mjs";
 import { writeConfigOverrides } from "./config-store.mjs";
 import { withPhoneLock } from "./handlers.mjs";
+import { normalizePhone } from "./phone.mjs";
 
 function checkAuth(req) {
   const expected = process.env.ADMIN_PASSWORD;
@@ -110,6 +118,50 @@ async function handlePostConfig(req, res, code) {
   }
 }
 
+/** A standard Bitrix field's value is a plain scalar; PHONE/EMAIL-type fields are arrays of {VALUE}. An "enumeration" field's value is its option's numeric ID, not the label a CRE sees — resolved via that field's def.items. Returns null for anything empty, so the sidebar only shows fields that actually have something in them — same as the reference console, which doesn't show blanks either. */
+function formatFieldValue(v, def) {
+  if (v == null || v === "") return null;
+  if (def?.type === "enumeration" && def.items) {
+    const ids = Array.isArray(v) ? v : [v];
+    const labels = ids.map((id) => def.items.find((it) => it.ID === String(id))?.VALUE ?? id);
+    return labels.join(", ") || null;
+  }
+  if (Array.isArray(v)) {
+    const joined = v.map((x) => (x && typeof x === "object" ? x.VALUE ?? JSON.stringify(x) : x)).join(", ");
+    return joined || null;
+  }
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+const STANDARD_DETAIL_FIELDS = [
+  { code: "OPPORTUNITY", label: "Total" },
+  { code: "ASSIGNED_BY_ID", label: "Responsible person" },
+];
+
+/**
+ * Every non-empty custom field on the lead, generically, labeled with
+ * whatever a CRE actually named that field in Bitrix (fieldDefs[code].formLabel
+ * — "title" just echoes the field code back for custom fields, confirmed
+ * live) and falling back to the raw code only if that's missing too.
+ */
+function buildExtraFields(lead, fieldDefs) {
+  const out = [];
+  for (const { code, label } of STANDARD_DETAIL_FIELDS) {
+    const val = formatFieldValue(lead[code], fieldDefs[code]);
+    if (val) out.push({ label, value: val });
+  }
+  for (const [code, value] of Object.entries(lead)) {
+    if (!code.startsWith("UF_")) continue;
+    const def = fieldDefs[code];
+    const val = formatFieldValue(value, def);
+    if (!val) continue;
+    const label = def?.formLabel || def?.listLabel || code;
+    out.push({ label, value: val });
+  }
+  return out;
+}
+
 /**
  * Backs public/admin/chat.html — the chat view opened from a lead's "Open
  * live chat" link in Bitrix (see chatUrlFor() in handlers.mjs). Reply here
@@ -123,12 +175,19 @@ async function handleGetChat(req, res, code, leadId) {
   const bxCfg = bitrixConfig(code);
   if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
 
-  const [lead, stages, templates] = await Promise.all([getLeadForStageCheck(bxCfg, leadId), listLeadStatuses(bxCfg), listTemplates(waCfg)]);
+  const [lead, details, fieldDefs, stages, templates] = await Promise.all([
+    getLeadForStageCheck(bxCfg, leadId),
+    getLeadDetails(bxCfg, leadId),
+    getLeadFieldDefs(bxCfg),
+    listLeadStatuses(bxCfg),
+    listTemplates(waCfg),
+  ]);
   if (!lead) return json(res, 404, { error: "Lead not found (deleted or converted?)" });
 
   const stageName = stages.find((s) => s.statusId === lead.statusId)?.name ?? lead.statusId;
   const origin = bitrixOrigin(bxCfg);
   const bitrixUrl = origin ? `${origin}/crm/lead/details/${leadId}/` : null;
+  const extraFields = details ? buildExtraFields(details, fieldDefs ?? {}) : [];
 
   let messages = [];
   if (lead.phone) {
@@ -137,7 +196,7 @@ async function handleGetChat(req, res, code, leadId) {
   }
 
   json(res, 200, {
-    lead: { id: leadId, name: lead.name, phone: lead.phone, statusId: lead.statusId, stageName, bitrixUrl },
+    lead: { id: leadId, name: lead.name, phone: lead.phone, statusId: lead.statusId, stageName, bitrixUrl, extraFields },
     messages,
     templates: templates.map((t) => ({ name: t.name, status: t.status, bodyText: t.body_text })),
   });
@@ -169,21 +228,54 @@ async function handlePostChatSend(req, res, code, leadId) {
   json(res, 200, { sent: true });
 }
 
+/**
+ * Starts a brand-new conversation with a number that has no Bitrix lead yet
+ * (the admin page's "start new chat" box, mirroring the reference console's
+ * own "Chat with new number" dialer). Can message any number, unlike
+ * handlePostChatSend above (locked to one already-existing lead's own
+ * phone) — kept behind the admin key for that reason. No Bitrix lookup
+ * needed to send: if the customer replies, the normal message.received
+ * webhook (handleMessageReceived) creates the lead the same way it does for
+ * any other inbound WhatsApp message.
+ */
+async function handlePostNewChatSend(req, res, code) {
+  const waCfg = whatsAppConfig(code);
+  if (!waCfg) return json(res, 404, { error: "Company not configured" });
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    return json(res, 400, { error: "Body must be JSON" });
+  }
+  const phone = normalizePhone(body.phone);
+  if (!phone) return json(res, 422, { error: "phone isn't a recognizable number" });
+  if (!body.template) return json(res, 422, { error: "template is required" });
+
+  const templates = await listTemplates(waCfg);
+  const approved = new Set(templates.filter((t) => t.status === "APPROVED").map((t) => t.name));
+  if (!approved.has(body.template)) return json(res, 422, { error: `"${body.template}" isn't an APPROVED template on this workspace` });
+
+  await withPhoneLock(phone.replace(/^\+/, ""), () => sendTemplate(waCfg, { to: phone, template: body.template, variables: body.variables ?? {} }));
+  json(res, 200, { sent: true, phone });
+}
+
 /** Returns true if it handled the request (caller should stop routing further). */
 export async function handleAdminApi(req, res, url) {
   const m = url.match(/^\/admin\/api\/([a-zA-Z]+)\/state$/);
   const m2 = url.match(/^\/admin\/api\/([a-zA-Z]+)\/config$/);
   const mChat = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)$/);
   const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
-  if (!m && !m2 && !mChat && !mChatSend) return false;
+  const mNewSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/send-new$/);
+  if (!m && !m2 && !mChat && !mChatSend && !mNewSend) return false;
 
   // The chat view/send routes are reached from a link posted into Bitrix
   // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
   // CRE with access to that lead, same as the pre-existing WhatsApp console
   // link already on these leads — no admin key here. The stage-mapping
-  // config routes (state/config) stay behind the admin key: those control
-  // what every customer gets sent, not just one conversation.
-  if ((m || m2) && !checkAuth(req)) {
+  // config routes (state/config) and send-new (can message ANY number, not
+  // just one lead's own phone) stay behind the admin key.
+  if ((m || m2 || mNewSend) && !checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
@@ -191,6 +283,7 @@ export async function handleAdminApi(req, res, url) {
   try {
     if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
     else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
+    else if (mNewSend && req.method === "POST") await handlePostNewChatSend(req, res, mNewSend[1].toUpperCase());
     else if (mChatSend && req.method === "POST") await handlePostChatSend(req, res, mChatSend[1].toUpperCase(), mChatSend[2]);
     else if (mChat && req.method === "GET") await handleGetChat(req, res, mChat[1].toUpperCase(), mChat[2]);
     else json(res, 404, { error: "Not found" });

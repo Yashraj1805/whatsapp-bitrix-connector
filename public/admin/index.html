@@ -37,6 +37,18 @@
       </div>
 
       <div class="panel">
+        <h2>Start a new chat</h2>
+        <p class="hint">For a number with no Bitrix lead yet. If they reply, a lead gets created automatically — same as any other inbound WhatsApp message.</p>
+        <form id="newChatForm" class="hrs-cell">
+          <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" style="width:160px" />
+          <select id="newChatTemplate"></select>
+          <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" style="width:140px" />
+          <button type="submit">Send</button>
+          <span id="newChatStatus" class="save-status"></span>
+        </form>
+      </div>
+
+      <div class="panel">
         <h2>Welcome / entry template</h2>
         <p class="hint">Sent the moment a brand-new lead shows up (from a WhatsApp message, or from a lead created any other way in Bitrix).</p>
         <select id="welcomeTemplate"></select>

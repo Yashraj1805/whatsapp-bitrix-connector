@@ -136,32 +136,49 @@ function stripNonBmp(text) {
  * comment on some leads from a different, pre-existing integration).
  */
 const CHAT_COMMENT_MARKER = "[WhatsApp Chat History — auto-synced, do not edit]";
+// Separate from CHAT_COMMENT_MARKER on purpose — the link never changes, so
+// it doesn't need to scroll off with every new message the way the growing
+// transcript comment does; kept as its own standalone comment instead,
+// matching how the portal's pre-existing "OPEN WHATSAPP CHAT" link is its
+// own comment rather than mixed into any transcript.
+const CHAT_LINK_MARKER = "[Open Live Chat — auto-synced, do not edit]";
 
-async function findChatCommentId(cfg, leadId) {
+async function findCommentIdByMarker(cfg, leadId, marker) {
   const comments = await call(cfg, "crm.timeline.comment.list", {
     filter: { ENTITY_ID: leadId, ENTITY_TYPE: "lead" },
     select: ["ID", "COMMENT"],
   });
-  return comments.find((c) => c.COMMENT?.startsWith(CHAT_COMMENT_MARKER))?.ID ?? null;
+  return comments.find((c) => c.COMMENT?.startsWith(marker))?.ID ?? null;
 }
 
-export async function upsertChatComment(cfg, leadId, transcript, chatUrl) {
-  // No real button is possible through a plain inbound webhook — Bitrix only
-  // renders an actual clickable button via crm.activity.configurable.add,
-  // which requires a registered local/Marketplace app (OAuth, placement,
-  // event handlers), not a webhook call (fails with ERROR_WRONG_CONTEXT).
-  // Confirmed live against a real lead's timeline: crm.timeline.comment does
-  // render [URL=][/URL] BBCode, so the raw link can hide behind a short
-  // label instead of showing the full URL as text — the closest a plain
-  // comment gets to looking like a button.
-  const header = chatUrl ? `[URL=${chatUrl}]▶ OPEN LIVE CHAT ▶[/URL]\n\n` : "";
-  const comment = stripNonBmp(`${CHAT_COMMENT_MARKER}\n${header}${transcript}`);
-  const existingId = await findChatCommentId(cfg, leadId);
+export async function upsertChatComment(cfg, leadId, transcript) {
+  const comment = stripNonBmp(`${CHAT_COMMENT_MARKER}\n${transcript}`);
+  const existingId = await findCommentIdByMarker(cfg, leadId, CHAT_COMMENT_MARKER);
   if (existingId) {
     await call(cfg, "crm.timeline.comment.update", { id: existingId, fields: { COMMENT: comment } });
   } else {
     await call(cfg, "crm.timeline.comment.add", { fields: { ENTITY_ID: leadId, ENTITY_TYPE: "lead", COMMENT: comment } });
   }
+}
+
+/**
+ * Posted once, left alone after that — the URL never changes, so there's
+ * nothing to update on later syncs (unlike upsertChatComment above, which
+ * really does change every time). No real button is possible through a
+ * plain inbound webhook: Bitrix only renders an actual clickable button via
+ * crm.activity.configurable.add, which requires a registered
+ * local/Marketplace app (OAuth, placement, event handlers) — a webhook call
+ * gets ERROR_WRONG_CONTEXT. Confirmed live against a real lead's timeline
+ * that crm.timeline.comment does render [URL=][/URL] BBCode, though, so the
+ * raw link can at least hide behind a short label instead of showing the
+ * full URL as text.
+ */
+export async function upsertChatLinkComment(cfg, leadId, chatUrl) {
+  if (!chatUrl) return;
+  const existingId = await findCommentIdByMarker(cfg, leadId, CHAT_LINK_MARKER);
+  if (existingId) return;
+  const comment = `${CHAT_LINK_MARKER}\n[URL=${chatUrl}]▶ OPEN LIVE CHAT ▶[/URL]`;
+  await call(cfg, "crm.timeline.comment.add", { fields: { ENTITY_ID: leadId, ENTITY_TYPE: "lead", COMMENT: comment } });
 }
 
 /** Internal bookkeeping field (not shown to CREs as anything meaningful) — which stage we last sent a stage template for, so a stage-webhook delivery that isn't an actual stage change is a no-op. */
@@ -182,6 +199,26 @@ export async function getLeadForStageCheck(cfg, leadId) {
 
 export async function markStageNurtured(cfg, leadId, statusId) {
   await call(cfg, "crm.lead.update", { id: leadId, fields: { [NURTURE_STAGE_FIELD]: statusId } });
+}
+
+/** Full raw lead record — for the chat viewer's "customer details" sidebar, which shows whatever this portal's custom fields happen to hold, not a fixed curated set. Null for a deleted/converted lead, same as getLeadForStageCheck. */
+export async function getLeadDetails(cfg, leadId) {
+  return call(cfg, "crm.lead.get", { id: leadId });
+}
+
+/**
+ * Full field metadata (code -> { type, formLabel, items, ... }) straight
+ * from this portal's own field definitions — never hardcode custom field
+ * labels or enum option names, they differ per Bitrix portal. Confirmed
+ * live: "title" just echoes the field code back for custom (UF_CRM_*)
+ * fields, but "formLabel"/"listLabel" hold the actual label a CRE set when
+ * creating the field (e.g. "CATEGORY LEAD SCORE"), and an "enumeration"
+ * field's "items" is the only way to turn its stored numeric ID (what
+ * crm.lead.get returns) back into the label the Bitrix UI shows (e.g.
+ * "2997" -> "COLD").
+ */
+export async function getLeadFieldDefs(cfg) {
+  return call(cfg, "crm.lead.fields", {});
 }
 
 /**

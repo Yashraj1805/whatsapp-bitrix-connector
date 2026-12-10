@@ -41,10 +41,14 @@ function renderHeader(lead) {
 }
 
 function renderDetails(lead) {
+  const extra = (lead.extraFields || [])
+    .map((f) => `<dt>${escapeHtml(f.label)}</dt><dd>${escapeHtml(f.value)}</dd>`)
+    .join("");
   el("chatDetails").innerHTML = `
     <dt>Lead ID</dt><dd>${lead.id}</dd>
     <dt>Stage</dt><dd>${lead.stageName}</dd>
     <dt>Phone</dt><dd>${lead.phone || "—"}</dd>
+    ${extra}
   `;
 }
 

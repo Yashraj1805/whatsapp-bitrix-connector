@@ -3,6 +3,7 @@ import {
   findLeadIdByPhone,
   createLead,
   upsertChatComment,
+  upsertChatLinkComment,
   getLeadForStageCheck,
   markStageNurtured,
   getLeadForWelcomeCheck,
@@ -78,7 +79,8 @@ async function refreshChatComment(waCfg, bxCfg, leadId, phone, conversationId) {
       id = fallbackId;
       messages = await listConversationMessages(waCfg, id);
     }
-    await upsertChatComment(bxCfg, leadId, formatTranscript(messages), chatUrlFor(bxCfg, leadId));
+    await upsertChatComment(bxCfg, leadId, formatTranscript(messages));
+    await upsertChatLinkComment(bxCfg, leadId, chatUrlFor(bxCfg, leadId));
   } catch (err) {
     // The lead itself is already created/matched by this point, which is
     // the critical part — a missed chat-field refresh will catch up on the

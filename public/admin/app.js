@@ -100,6 +100,7 @@ async function loadState() {
     renderWelcomeTemplate(data);
     renderStageRows(data);
     renderTemplateList(data.templates);
+    el("newChatTemplate").innerHTML = templateOptions(data.templates, "");
     el("content").hidden = false;
   } catch (e) {
     if (e.message !== "Admin key rejected") showError(e.message);
@@ -156,6 +157,27 @@ el("openChatForm").addEventListener("submit", (e) => {
   const leadId = el("openChatLeadId").value.trim();
   if (!leadId) return;
   window.open(`/admin/chat?company=${state.company}&leadId=${encodeURIComponent(leadId)}`, "_blank");
+});
+
+el("newChatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const phone = el("newChatPhone").value.trim();
+  const template = el("newChatTemplate").value;
+  if (!phone || !template) return;
+  const status = el("newChatStatus");
+  status.textContent = "Sending…";
+  status.className = "save-status";
+  try {
+    await api(`/admin/api/${state.company}/send-new`, {
+      method: "POST",
+      body: JSON.stringify({ phone, template, variables: { 1: el("newChatVariable").value || "there" } }),
+    });
+    status.textContent = "Sent.";
+    status.className = "save-status ok";
+  } catch (e) {
+    status.textContent = e.message;
+    status.className = "save-status error";
+  }
 });
 
 if (!state.adminKey) showAuthDialog();
