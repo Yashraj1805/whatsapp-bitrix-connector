@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WhatsApp Chat</title>
+<link rel="stylesheet" href="/admin/style.css" />
+</head>
+<body class="chat-body">
+<div id="chatApp">
+
+  <header class="chat-topbar">
+    <div class="chat-contact" id="chatContact">
+      <div class="avatar" id="chatAvatar">?</div>
+      <div>
+        <div class="chat-name" id="chatName">Loading…</div>
+        <div class="chat-phone" id="chatPhone"></div>
+      </div>
+    </div>
+    <a id="bitrixLink" class="bitrix-link" href="#" target="_blank" rel="noopener" hidden>Open in Bitrix</a>
+  </header>
+
+  <div id="chatLoading" class="panel muted">Loading…</div>
+  <div id="chatError" class="panel error" hidden></div>
+
+  <main id="chatMain" hidden>
+    <aside class="chat-sidebar">
+      <h2>Customer details</h2>
+      <dl id="chatDetails" class="detail-list"></dl>
+    </aside>
+
+    <section class="chat-thread-wrap">
+      <div id="chatThread" class="chat-thread"></div>
+
+      <form id="replyForm" class="reply-bar">
+        <select id="templateSelect"></select>
+        <input id="variableInput" type="text" placeholder="Name (for {{1}})" />
+        <button type="submit" id="sendBtn">Send</button>
+      </form>
+      <p class="hint reply-hint">Template-only for now — free-text replies will be added once the platform's session-message API is confirmed.</p>
+      <span id="sendStatus" class="save-status"></span>
+    </section>
+  </main>
+
+  <dialog id="authDialog">
+    <form id="authForm">
+      <h2>Admin key</h2>
+      <p class="hint">Ask whoever deployed the connector for this.</p>
+      <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
+      <button type="submit">Continue</button>
+    </form>
+  </dialog>
+
+</div>
+<script src="/admin/chat.js"></script>
+</body>
+</html>

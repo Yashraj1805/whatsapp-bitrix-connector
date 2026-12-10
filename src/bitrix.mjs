@@ -54,6 +54,7 @@ export function bitrixConfig(companyCode) {
   if (!webhookUrl) return null;
   const overrides = readConfigOverrides(code);
   return {
+    code,
     webhookUrl: webhookUrl.replace(/\/?$/, "/"),
     welcomeTemplate: overrides.welcomeTemplate ?? (process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null),
     leadSourceId: process.env[`BITRIX_LEAD_SOURCE_${code}`] || null,
@@ -65,6 +66,15 @@ export function bitrixConfig(companyCode) {
     // ONCRMLEADADD binding needs its own token here, not outboundToken.
     leadAddToken: process.env[`BITRIX_LEADADD_TOKEN_${code}`] || null,
   };
+}
+
+/** This portal's own domain (e.g. "https://acr.bitrix24.in"), for building a `/crm/lead/details/:id/` link — never hardcode per company, webhookUrl already carries it. */
+export function bitrixOrigin(cfg) {
+  try {
+    return new URL(cfg.webhookUrl).origin;
+  } catch {
+    return null;
+  }
 }
 
 class BitrixApiError extends Error {}
@@ -135,8 +145,9 @@ async function findChatCommentId(cfg, leadId) {
   return comments.find((c) => c.COMMENT?.startsWith(CHAT_COMMENT_MARKER))?.ID ?? null;
 }
 
-export async function upsertChatComment(cfg, leadId, transcript) {
-  const comment = `${CHAT_COMMENT_MARKER}\n\n${stripNonBmp(transcript)}`;
+export async function upsertChatComment(cfg, leadId, transcript, chatUrl) {
+  const header = chatUrl ? `Open live chat: ${chatUrl}\n\n` : "";
+  const comment = stripNonBmp(`${CHAT_COMMENT_MARKER}\n${header}${transcript}`);
   const existingId = await findChatCommentId(cfg, leadId);
   if (existingId) {
     await call(cfg, "crm.timeline.comment.update", { id: existingId, fields: { COMMENT: comment } });

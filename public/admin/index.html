@@ -28,6 +28,15 @@
     <section id="content" hidden>
 
       <div class="panel">
+        <h2>Open a lead's chat</h2>
+        <p class="hint">Also linked automatically from each lead's synced chat comment in Bitrix ("Open live chat").</p>
+        <form id="openChatForm" class="hrs-cell">
+          <input type="text" id="openChatLeadId" placeholder="Lead ID" style="width:140px" />
+          <button type="submit">Open chat</button>
+        </form>
+      </div>
+
+      <div class="panel">
         <h2>Welcome / entry template</h2>
         <p class="hint">Sent the moment a brand-new lead shows up (from a WhatsApp message, or from a lead created any other way in Bitrix).</p>
         <select id="welcomeTemplate"></select>

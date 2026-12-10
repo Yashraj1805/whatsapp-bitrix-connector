@@ -151,5 +151,12 @@ el("saveBtn").addEventListener("click", async () => {
   }
 });
 
+el("openChatForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const leadId = el("openChatLeadId").value.trim();
+  if (!leadId) return;
+  window.open(`/admin/chat?company=${state.company}&leadId=${encodeURIComponent(leadId)}`, "_blank");
+});
+
 if (!state.adminKey) showAuthDialog();
 else loadState();

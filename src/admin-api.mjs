@@ -10,9 +10,10 @@
  * surface later as a failed send in production.
  */
 
-import { whatsAppConfig, listTemplates } from "./whatsapp.mjs";
-import { bitrixConfig, listLeadStatuses } from "./bitrix.mjs";
+import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, sendTemplate } from "./whatsapp.mjs";
+import { bitrixConfig, listLeadStatuses, getLeadForStageCheck, bitrixOrigin } from "./bitrix.mjs";
 import { writeConfigOverrides } from "./config-store.mjs";
+import { withPhoneLock } from "./handlers.mjs";
 
 function checkAuth(req) {
   const expected = process.env.ADMIN_PASSWORD;
@@ -109,11 +110,72 @@ async function handlePostConfig(req, res, code) {
   }
 }
 
+/**
+ * Backs public/admin/chat.html — the chat view opened from a lead's "Open
+ * live chat" link in Bitrix (see chatUrlFor() in handlers.mjs). Reply here
+ * is template-only for now (no confirmed endpoint yet for a free-text
+ * session message on the WhatsApp platform) — same sendTemplate() the rest
+ * of the connector uses, so a reply from here looks identical to one sent
+ * by the nurture/stage flows.
+ */
+async function handleGetChat(req, res, code, leadId) {
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
+
+  const [lead, stages, templates] = await Promise.all([getLeadForStageCheck(bxCfg, leadId), listLeadStatuses(bxCfg), listTemplates(waCfg)]);
+  if (!lead) return json(res, 404, { error: "Lead not found (deleted or converted?)" });
+
+  const stageName = stages.find((s) => s.statusId === lead.statusId)?.name ?? lead.statusId;
+  const origin = bitrixOrigin(bxCfg);
+  const bitrixUrl = origin ? `${origin}/crm/lead/details/${leadId}/` : null;
+
+  let messages = [];
+  if (lead.phone) {
+    const convo = (await listConversations(waCfg, { phone: lead.phone }))[0];
+    if (convo) messages = (await listConversationMessages(waCfg, convo.id)).slice().reverse(); // oldest-first for display
+  }
+
+  json(res, 200, {
+    lead: { id: leadId, name: lead.name, phone: lead.phone, statusId: lead.statusId, stageName, bitrixUrl },
+    messages,
+    templates: templates.map((t) => ({ name: t.name, status: t.status, bodyText: t.body_text })),
+  });
+}
+
+async function handlePostChatSend(req, res, code, leadId) {
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    return json(res, 400, { error: "Body must be JSON" });
+  }
+  if (!body.template) return json(res, 422, { error: "template is required" });
+
+  const templates = await listTemplates(waCfg);
+  const approved = new Set(templates.filter((t) => t.status === "APPROVED").map((t) => t.name));
+  if (!approved.has(body.template)) return json(res, 422, { error: `"${body.template}" isn't an APPROVED template on this workspace` });
+
+  const lead = await getLeadForStageCheck(bxCfg, leadId);
+  if (!lead?.phone) return json(res, 404, { error: "Lead has no phone number on file" });
+
+  await withPhoneLock(lead.phone.replace(/^\+/, ""), () =>
+    sendTemplate(waCfg, { to: lead.phone, template: body.template, variables: body.variables ?? {} })
+  );
+  json(res, 200, { sent: true });
+}
+
 /** Returns true if it handled the request (caller should stop routing further). */
 export async function handleAdminApi(req, res, url) {
   const m = url.match(/^\/admin\/api\/([a-zA-Z]+)\/state$/);
   const m2 = url.match(/^\/admin\/api\/([a-zA-Z]+)\/config$/);
-  if (!m && !m2) return false;
+  const mChat = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)$/);
+  const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
+  if (!m && !m2 && !mChat && !mChatSend) return false;
 
   if (!checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
@@ -123,6 +185,8 @@ export async function handleAdminApi(req, res, url) {
   try {
     if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
     else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
+    else if (mChatSend && req.method === "POST") await handlePostChatSend(req, res, mChatSend[1].toUpperCase(), mChatSend[2]);
+    else if (mChat && req.method === "GET") await handleGetChat(req, res, mChat[1].toUpperCase(), mChat[2]);
     else json(res, 404, { error: "Not found" });
   } catch (err) {
     console.error("admin-api error", err);

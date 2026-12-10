@@ -57,6 +57,13 @@ async function fetchMessagesWithRetry(waCfg, id, { attempts = 3, delayMs = 1500 
   }
 }
 
+/** Absolute link to this lead's chat in our own admin UI (see public/admin/chat.html) — blank when PUBLIC_BASE_URL isn't set, so the comment just has no link line yet. */
+function chatUrlFor(bxCfg, leadId) {
+  const base = process.env.PUBLIC_BASE_URL;
+  if (!base) return null;
+  return `${base.replace(/\/$/, "")}/admin/chat?company=${bxCfg.code}&leadId=${leadId}`;
+}
+
 async function refreshChatComment(waCfg, bxCfg, leadId, phone, conversationId) {
   let id = conversationId ?? (await listConversations(waCfg, { phone }))[0]?.id;
   if (!id) return; // nothing to fetch without a conversation
@@ -71,7 +78,7 @@ async function refreshChatComment(waCfg, bxCfg, leadId, phone, conversationId) {
       id = fallbackId;
       messages = await listConversationMessages(waCfg, id);
     }
-    await upsertChatComment(bxCfg, leadId, formatTranscript(messages));
+    await upsertChatComment(bxCfg, leadId, formatTranscript(messages), chatUrlFor(bxCfg, leadId));
   } catch (err) {
     // The lead itself is already created/matched by this point, which is
     // the critical part — a missed chat-field refresh will catch up on the
