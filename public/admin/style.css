@@ -12,6 +12,12 @@
 }
 
 * { box-sizing: border-box; }
+/* A component rule that sets its own `display` (flex layouts especially)
+   otherwise wins over the native `hidden` attribute's UA-stylesheet
+   `display: none` — author origin beats user-agent origin regardless of
+   specificity. Confirmed live: without this, #windowBanner stayed visible
+   with `hidden` set because .window-banner declares `display: flex`. */
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
