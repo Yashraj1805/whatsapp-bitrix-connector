@@ -2,37 +2,16 @@ const params = new URLSearchParams(location.search);
 const state = {
   company: (params.get("company") || "ACR").toUpperCase(),
   leadId: params.get("leadId") || "",
-  adminKey: localStorage.getItem("adminKey") || "",
   pollTimer: null,
 };
 
 const el = (id) => document.getElementById(id);
 
-function showAuthDialog() {
-  el("authDialog").showModal();
-}
-
-el("authForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const key = el("authInput").value.trim();
-  if (!key) return;
-  state.adminKey = key;
-  localStorage.setItem("adminKey", key);
-  el("authDialog").close();
-  load();
-});
-
 async function api(path, options = {}) {
   const res = await fetch(path, {
     ...options,
-    headers: { "Content-Type": "application/json", "x-admin-key": state.adminKey, ...(options.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
-  if (res.status === 401) {
-    localStorage.removeItem("adminKey");
-    state.adminKey = "";
-    showAuthDialog();
-    throw new Error("Admin key rejected");
-  }
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
   return body;
@@ -119,7 +98,7 @@ async function load() {
     el("variableInput").value = data.lead.name || "";
     el("chatMain").hidden = false;
   } catch (e) {
-    if (e.message !== "Admin key rejected") showError(e.message);
+    showError(e.message);
   } finally {
     el("chatLoading").hidden = true;
   }
@@ -152,13 +131,11 @@ el("replyForm").addEventListener("submit", async (e) => {
 
 if (!state.leadId) {
   showError("No leadId in the URL — open this page from a lead's \"Open live chat\" link in Bitrix.");
-} else if (!state.adminKey) {
-  showAuthDialog();
 } else {
   load();
 }
 
 // Lightweight live feel — refetch periodically while the tab is open.
 state.pollTimer = setInterval(() => {
-  if (state.leadId && state.adminKey && document.visibilityState === "visible") load();
+  if (state.leadId && document.visibilityState === "visible") load();
 }, 15000);

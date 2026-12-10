@@ -146,7 +146,13 @@ async function findChatCommentId(cfg, leadId) {
 }
 
 export async function upsertChatComment(cfg, leadId, transcript, chatUrl) {
-  const header = chatUrl ? `Open live chat: ${chatUrl}\n\n` : "";
+  // No real button is possible through a plain inbound webhook — Bitrix only
+  // renders an actual clickable button via crm.activity.configurable.add,
+  // which requires a registered local/Marketplace app (OAuth, placement,
+  // event handlers), not a webhook call (fails with ERROR_WRONG_CONTEXT).
+  // This is the closest a plain-text comment gets: an auto-linked URL made
+  // to stand out like a button, on its own line.
+  const header = chatUrl ? `▶ OPEN LIVE CHAT ▶  ${chatUrl}\n\n` : "";
   const comment = stripNonBmp(`${CHAT_COMMENT_MARKER}\n${header}${transcript}`);
   const existingId = await findChatCommentId(cfg, leadId);
   if (existingId) {

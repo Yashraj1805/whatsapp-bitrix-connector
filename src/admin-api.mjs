@@ -177,7 +177,13 @@ export async function handleAdminApi(req, res, url) {
   const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
   if (!m && !m2 && !mChat && !mChatSend) return false;
 
-  if (!checkAuth(req)) {
+  // The chat view/send routes are reached from a link posted into Bitrix
+  // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
+  // CRE with access to that lead, same as the pre-existing WhatsApp console
+  // link already on these leads — no admin key here. The stage-mapping
+  // config routes (state/config) stay behind the admin key: those control
+  // what every customer gets sent, not just one conversation.
+  if ((m || m2) && !checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
