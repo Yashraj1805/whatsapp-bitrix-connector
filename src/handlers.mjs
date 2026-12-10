@@ -28,7 +28,7 @@ async function findOrCreateLead(bxCfg, phone, name) {
  * for the same phone simply wait their turn.
  */
 const phoneLocks = new Map();
-function withPhoneLock(phone, fn) {
+export function withPhoneLock(phone, fn) {
   const next = (phoneLocks.get(phone) ?? Promise.resolve()).then(fn, fn);
   phoneLocks.set(phone, next);
   next.finally(() => {

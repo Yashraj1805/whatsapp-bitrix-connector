@@ -7,6 +7,7 @@ import { bitrixConfig } from "./bitrix.mjs";
 import { verifyWebhookSignature } from "./verify.mjs";
 import { handleMessageReceived, handleMessageSent, handleLeadStageChange, handleLeadCreated } from "./handlers.mjs";
 import { handleAdminApi } from "./admin-api.mjs";
+import { runNurture } from "./nurture.mjs";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const STATIC_FILES = {
@@ -210,3 +211,36 @@ function routeWebhooks(req, res) {
 server.listen(PORT, () => {
   console.log(`whatsapp-bitrix-connector listening on :${PORT}`);
 });
+
+/**
+ * Automatic nudge/final sending — same pass scripts/nurture.mjs runs by
+ * hand, now run on a timer per company so it needs no manual trigger.
+ * Set NURTURE_AUTOMATION_ENABLED=false to pause without a code change
+ * (takes effect on next restart). One run per company at a time — if a
+ * pass is still going when the next tick fires, that tick is skipped
+ * rather than overlapping it.
+ */
+const NURTURE_AUTOMATION_ENABLED = process.env.NURTURE_AUTOMATION_ENABLED !== "false";
+const NURTURE_INTERVAL_MINUTES = Number(process.env.NURTURE_INTERVAL_MINUTES || 20);
+
+if (NURTURE_AUTOMATION_ENABLED) {
+  const running = new Set();
+  for (const code of ["ACR", "GT", "HH"]) {
+    if (!bitrixConfig(code)) continue; // company not configured on this deployment
+    setInterval(async () => {
+      if (running.has(code)) return; // previous pass still running — skip this tick
+      if (Object.keys(bitrixConfig(code)?.stageNurture ?? {}).length === 0) return; // nothing configured for this company (yet)
+      running.add(code);
+      try {
+        await runNurture(code, { send: true });
+      } catch (err) {
+        console.error(`automatic nurture run failed for ${code}`, err);
+      } finally {
+        running.delete(code);
+      }
+    }, NURTURE_INTERVAL_MINUTES * 60_000);
+  }
+  console.log(`Automatic nurture sending enabled, every ${NURTURE_INTERVAL_MINUTES} minutes.`);
+} else {
+  console.log("Automatic nurture sending disabled (NURTURE_AUTOMATION_ENABLED=false).");
+}
