@@ -30,7 +30,7 @@ function initials(name) {
 function renderHeader(lead) {
   el("chatAvatar").textContent = initials(lead.name);
   el("chatName").textContent = lead.name || "(no name)";
-  el("chatPhone").textContent = lead.phone || "no phone on file";
+  el("chatPhone").innerHTML = `${lead.phone || "no phone on file"} <span class="lead-pill">Lead #${lead.id}</span>`;
   const link = el("bitrixLink");
   if (lead.bitrixUrl) {
     link.href = lead.bitrixUrl;
@@ -56,15 +56,47 @@ function isOutbound(m) {
   return m.direction === "out" || m.sender === "business" || m.from === "business";
 }
 
+/** The platform's /messages endpoint doesn't expose a per-template name, only `type` — so an outbound template message gets a generic tag, not the specific template's name. */
+function bubbleTag(m, out) {
+  if (!out || m.type !== "template") return "";
+  return `<div class="bubble-tag">TEMPLATE</div>`;
+}
+
+function statusTicks(m, out) {
+  if (!out) return "";
+  if (m.status === "failed") return `<span class="ticks failed">&#9888; Failed</span>`;
+  if (m.status === "read") return `<span class="ticks read">&#10003;&#10003;</span>`;
+  if (m.status === "delivered") return `<span class="ticks">&#10003;&#10003;</span>`;
+  if (m.status === "sent") return `<span class="ticks">&#10003;</span>`;
+  return "";
+}
+
+function dateKey(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toDateString();
+}
+
+function formatDateDivider(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 function renderThread(messages) {
   const thread = el("chatThread");
   const wasAtBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 40;
+  let lastDate = "";
   thread.innerHTML = messages
     .map((m) => {
       const out = isOutbound(m);
       const when = m.created_at ?? m.timestamp ?? "";
-      return `<div class="bubble-row ${out ? "out" : "in"}">
-        <div class="bubble">${escapeHtml(messageBody(m))}<div class="bubble-time">${formatTime(when)}</div></div>
+      const key = dateKey(when);
+      let divider = "";
+      if (key && key !== lastDate) {
+        divider = `<div class="date-divider"><span>${formatDateDivider(when)}</span></div>`;
+        lastDate = key;
+      }
+      return `${divider}<div class="bubble-row ${out ? "out" : "in"}">
+        <div class="bubble">${bubbleTag(m, out)}${escapeHtml(messageBody(m))}<div class="bubble-time">${formatTime(when)} ${statusTicks(m, out)}</div></div>
       </div>`;
     })
     .join("");
@@ -77,7 +109,7 @@ function escapeHtml(s) {
 
 function formatTime(iso) {
   const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleString();
+  return isNaN(d) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function renderTemplates(templates, defaultName) {
