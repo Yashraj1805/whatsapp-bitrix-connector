@@ -17,6 +17,7 @@ import {
   getLeadForStageCheck,
   getLeadDetails,
   getLeadFieldDefs,
+  getUserName,
   bitrixOrigin,
 } from "./bitrix.mjs";
 import { writeConfigOverrides } from "./config-store.mjs";
@@ -134,10 +135,10 @@ function formatFieldValue(v, def) {
   return String(v);
 }
 
-const STANDARD_DETAIL_FIELDS = [
-  { code: "OPPORTUNITY", label: "Total" },
-  { code: "ASSIGNED_BY_ID", label: "Responsible person" },
-];
+// ASSIGNED_BY_ID is deliberately not in here — it's resolved to a name
+// (assignedToName, below) and shown as its own top-level sidebar field
+// instead of buried in the generic "more CRM details" dump.
+const STANDARD_DETAIL_FIELDS = [{ code: "OPPORTUNITY", label: "Total" }];
 
 /**
  * Every non-empty custom field on the lead, generically, labeled with
@@ -160,6 +161,17 @@ function buildExtraFields(lead, fieldDefs) {
     out.push({ label, value: val });
   }
   return out;
+}
+
+/** WhatsApp's 24h customer-service window: a template is required once more than 24h have passed since the customer's last inbound message — true "open" means a free-text reply would be allowed on the platform itself. `messages` is oldest-first (see handleGetChat). */
+function windowIsOpen(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].direction === "out") continue;
+    const when = messages[i].created_at ?? messages[i].timestamp;
+    const hours = (Date.now() - new Date(when).getTime()) / 3_600_000;
+    return hours < 24;
+  }
+  return false; // no inbound message at all yet
 }
 
 /**
@@ -188,6 +200,7 @@ async function handleGetChat(req, res, code, leadId) {
   const origin = bitrixOrigin(bxCfg);
   const bitrixUrl = origin ? `${origin}/crm/lead/details/${leadId}/` : null;
   const extraFields = details ? buildExtraFields(details, fieldDefs ?? {}) : [];
+  const assignedToName = details ? await getUserName(bxCfg, details.ASSIGNED_BY_ID) : null;
 
   let messages = [];
   if (lead.phone) {
@@ -196,7 +209,18 @@ async function handleGetChat(req, res, code, leadId) {
   }
 
   json(res, 200, {
-    lead: { id: leadId, name: lead.name, phone: lead.phone, statusId: lead.statusId, stageName, bitrixUrl, extraFields },
+    lead: {
+      id: leadId,
+      name: lead.name,
+      phone: lead.phone,
+      statusId: lead.statusId,
+      stageName,
+      bitrixUrl,
+      assignedToName,
+      assignedToId: details?.ASSIGNED_BY_ID ?? null,
+      extraFields,
+      windowOpen: windowIsOpen(messages),
+    },
     messages,
     templates: templates.map((t) => ({ name: t.name, status: t.status, bodyText: t.body_text })),
   });
@@ -233,10 +257,11 @@ async function handlePostChatSend(req, res, code, leadId) {
  * (the admin page's "start new chat" box, mirroring the reference console's
  * own "Chat with new number" dialer). Can message any number, unlike
  * handlePostChatSend above (locked to one already-existing lead's own
- * phone) — kept behind the admin key for that reason. No Bitrix lookup
- * needed to send: if the customer replies, the normal message.received
- * webhook (handleMessageReceived) creates the lead the same way it does for
- * any other inbound WhatsApp message.
+ * phone) — kept behind the admin key for that reason, and kept on the
+ * password-gated admin index page rather than the open chat.html page. No
+ * Bitrix lookup needed to send: if the customer replies, the normal
+ * message.received webhook (handleMessageReceived) creates the lead the
+ * same way it does for any other inbound WhatsApp message.
  */
 async function handlePostNewChatSend(req, res, code) {
   const waCfg = whatsAppConfig(code);

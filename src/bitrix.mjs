@@ -206,6 +206,15 @@ export async function getLeadDetails(cfg, leadId) {
   return call(cfg, "crm.lead.get", { id: leadId });
 }
 
+/** "First Last" for a Bitrix user ID (e.g. ASSIGNED_BY_ID) — null if the user's gone or the ID is blank, so the caller can fall back to showing the raw ID. */
+export async function getUserName(cfg, userId) {
+  if (!userId) return null;
+  const users = await call(cfg, "user.get", { ID: userId });
+  const u = users?.[0];
+  if (!u) return null;
+  return [u.NAME, u.LAST_NAME].filter(Boolean).join(" ") || null;
+}
+
 /**
  * Full field metadata (code -> { type, formLabel, items, ... }) straight
  * from this portal's own field definitions — never hardcode custom field

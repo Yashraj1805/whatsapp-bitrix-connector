@@ -27,10 +27,15 @@ function initials(name) {
   return (name || "?").trim().slice(0, 1).toUpperCase();
 }
 
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function renderHeader(lead) {
   el("chatAvatar").textContent = initials(lead.name);
   el("chatName").textContent = lead.name || "(no name)";
-  el("chatPhone").innerHTML = `${lead.phone || "no phone on file"} <span class="lead-pill">Lead #${lead.id}</span>`;
+  el("chatLeadPill").textContent = `Lead #${lead.id}`;
+  el("chatPhone").textContent = lead.phone || "no phone on file";
   const link = el("bitrixLink");
   if (lead.bitrixUrl) {
     link.href = lead.bitrixUrl;
@@ -40,16 +45,27 @@ function renderHeader(lead) {
   }
 }
 
+/** A long CRM link reads better as a short label than as raw text filling the sidebar. */
+function renderFieldValue(value) {
+  if (/^https?:\/\//i.test(value)) return `<a href="${escapeHtml(value)}" target="_blank" rel="noopener">Open &#8599;</a>`;
+  return escapeHtml(value);
+}
+
 function renderDetails(lead) {
-  const extra = (lead.extraFields || [])
-    .map((f) => `<dt>${escapeHtml(f.label)}</dt><dd>${escapeHtml(f.value)}</dd>`)
-    .join("");
-  el("chatDetails").innerHTML = `
-    <dt>Lead ID</dt><dd>${lead.id}</dd>
-    <dt>Stage</dt><dd>${lead.stageName}</dd>
-    <dt>Phone</dt><dd>${lead.phone || "—"}</dd>
-    ${extra}
-  `;
+  el("detailLeadId").textContent = `#${lead.id}`;
+  el("detailStage").innerHTML = `<span class="stage-badge">${escapeHtml(lead.stageName)}</span>`;
+  el("detailAssigned").textContent = lead.assignedToName || lead.assignedToId || "—";
+
+  const extra = lead.extraFields || [];
+  const moreToggle = el("moreToggle");
+  const moreList = el("chatExtraDetails");
+  if (extra.length === 0) {
+    moreToggle.hidden = true;
+    moreList.hidden = true;
+    return;
+  }
+  moreToggle.hidden = false;
+  moreList.innerHTML = extra.map((f) => `<dt>${escapeHtml(f.label)}</dt><dd>${renderFieldValue(f.value)}</dd>`).join("");
 }
 
 function messageBody(m) {
@@ -85,11 +101,16 @@ function formatDateDivider(iso) {
   return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+function formatTime(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
 function renderThread(messages) {
   const thread = el("chatThread");
   const wasAtBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 40;
   let lastDate = "";
-  thread.innerHTML = messages
+  const rows = messages
     .map((m) => {
       const out = isOutbound(m);
       const when = m.created_at ?? m.timestamp ?? "";
@@ -104,21 +125,17 @@ function renderThread(messages) {
       </div>`;
     })
     .join("");
+  thread.innerHTML = `<div class="thread-inner">${rows}</div>`;
   if (wasAtBottom || messages.length) thread.scrollTop = thread.scrollHeight;
 }
 
-function escapeHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function renderWindowState(windowOpen) {
+  el("windowBanner").hidden = windowOpen;
 }
 
-function formatTime(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-}
-
-function renderTemplates(templates, defaultName) {
+function renderTemplates(selectEl, templates, defaultName) {
   const approved = templates.filter((t) => t.status === "APPROVED");
-  el("templateSelect").innerHTML = approved.map((t) => `<option value="${t.name}" ${t.name === defaultName ? "selected" : ""}>${t.name}</option>`).join("");
+  selectEl.innerHTML = approved.map((t) => `<option value="${t.name}" ${t.name === defaultName ? "selected" : ""}>${t.name}</option>`).join("");
 }
 
 async function load() {
@@ -127,10 +144,13 @@ async function load() {
   el("chatMain").hidden = true;
   try {
     const data = await api(`/admin/api/${state.company}/chat/${state.leadId}`);
+    state.lastData = data;
     renderHeader(data.lead);
     renderDetails(data.lead);
     renderThread(data.messages);
-    renderTemplates(data.templates);
+    renderTemplates(el("templateSelect"), data.templates);
+    renderTemplates(el("newChatTemplate"), data.templates);
+    renderWindowState(data.lead.windowOpen);
     el("variableInput").value = data.lead.name || "";
     el("chatMain").hidden = false;
   } catch (e) {
@@ -162,6 +182,55 @@ el("replyForm").addEventListener("submit", async (e) => {
     status.className = "save-status error";
   } finally {
     btn.disabled = false;
+  }
+});
+
+// ---- Sidebar collapse (narrow screens) and "more CRM details" toggle ----
+el("sidebarToggle").addEventListener("click", () => {
+  const body = el("sidebarBody");
+  const collapsed = body.classList.toggle("collapsed");
+  el("sidebarChevron").innerHTML = collapsed ? "&#9656;" : "&#9662;";
+});
+
+el("moreToggle").addEventListener("click", () => {
+  const list = el("chatExtraDetails");
+  const nowHidden = !list.hidden;
+  list.hidden = nowHidden;
+  el("moreChevron").innerHTML = nowHidden ? "&#9656;" : "&#9662;";
+});
+
+// ---- "Chat with new number" dialog ----
+el("newChatTrigger").addEventListener("click", () => {
+  const savedKey = localStorage.getItem("adminKey") || "";
+  el("newChatAdminKey").value = savedKey;
+  el("newChatAdminKey").hidden = Boolean(savedKey);
+  el("newChatStatus").textContent = "";
+  el("newChatDialog").showModal();
+});
+
+el("newChatCancel").addEventListener("click", () => el("newChatDialog").close());
+
+el("newChatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const phone = el("newChatPhone").value.trim();
+  const template = el("newChatTemplate").value;
+  const adminKey = el("newChatAdminKey").value.trim();
+  if (!phone || !template) return;
+  const status = el("newChatStatus");
+  status.textContent = "Sending…";
+  status.className = "save-status";
+  try {
+    await api(`/admin/api/${state.company}/send-new`, {
+      method: "POST",
+      headers: { "x-admin-key": adminKey },
+      body: JSON.stringify({ phone, template, variables: { 1: el("newChatVariable").value || "there" } }),
+    });
+    if (adminKey) localStorage.setItem("adminKey", adminKey);
+    status.textContent = "Sent.";
+    status.className = "save-status ok";
+  } catch (err) {
+    status.textContent = err.message;
+    status.className = "save-status error";
   }
 });
 

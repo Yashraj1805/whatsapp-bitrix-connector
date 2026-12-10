@@ -13,34 +13,74 @@
     <div class="chat-contact" id="chatContact">
       <div class="avatar" id="chatAvatar">?</div>
       <div>
-        <div class="chat-name" id="chatName">Loading…</div>
+        <div class="chat-name-row">
+          <span class="chat-name" id="chatName">Loading…</span>
+          <span class="lead-pill" id="chatLeadPill"></span>
+        </div>
         <div class="chat-phone" id="chatPhone"></div>
       </div>
     </div>
-    <a id="bitrixLink" class="bitrix-link" href="#" target="_blank" rel="noopener" hidden>Open in Bitrix</a>
+    <a id="bitrixLink" class="bitrix-link" href="#" target="_blank" rel="noopener" hidden>&#8599; Open in Bitrix</a>
   </header>
 
   <div id="chatLoading" class="panel muted">Loading…</div>
   <div id="chatError" class="panel error" hidden></div>
 
   <main id="chatMain" hidden>
-    <aside class="chat-sidebar">
-      <h2>Customer details</h2>
-      <dl id="chatDetails" class="detail-list"></dl>
+    <aside class="chat-sidebar" id="chatSidebar">
+      <button type="button" class="sidebar-toggle" id="sidebarToggle">Customer details <span id="sidebarChevron">&#9662;</span></button>
+
+      <div class="sidebar-body" id="sidebarBody">
+        <dl class="detail-list detail-list-top">
+          <dt>Lead ID</dt><dd id="detailLeadId"></dd>
+          <dt>Stage</dt><dd id="detailStage"></dd>
+          <dt>Assigned to</dt><dd id="detailAssigned"></dd>
+        </dl>
+
+        <button type="button" class="more-toggle" id="moreToggle" hidden>More CRM details <span id="moreChevron">&#9662;</span></button>
+        <dl class="detail-list" id="chatExtraDetails" hidden></dl>
+
+        <button type="button" class="new-chat-trigger" id="newChatTrigger">+ Chat with new number</button>
+      </div>
     </aside>
 
     <section class="chat-thread-wrap">
       <div id="chatThread" class="chat-thread"></div>
 
-      <form id="replyForm" class="reply-bar">
-        <select id="templateSelect"></select>
-        <input id="variableInput" type="text" placeholder="Name (for {{1}})" />
-        <button type="submit" id="sendBtn" title="Send" aria-label="Send">&#10148;</button>
-      </form>
-      <p class="hint reply-hint">Template-only for now — free-text replies will be added once the platform's session-message API is confirmed.</p>
-      <span id="sendStatus" class="save-status"></span>
+      <div class="composer">
+        <div class="window-banner" id="windowBanner" hidden>
+          <span class="window-icon">&#9201;</span>
+          <div class="window-banner-text">
+            <div class="window-banner-title">24-hour window closed</div>
+            <div class="window-banner-sub">Use an approved template to continue this conversation.</div>
+          </div>
+        </div>
+
+        <form id="replyForm" class="reply-bar">
+          <select id="templateSelect"></select>
+          <input id="variableInput" type="text" placeholder="Name (for {{1}})" />
+          <button type="submit" id="sendBtn" title="Send template" aria-label="Send template">Send template</button>
+        </form>
+        <span id="sendStatus" class="save-status"></span>
+      </div>
     </section>
   </main>
+
+  <dialog id="newChatDialog">
+    <form id="newChatForm">
+      <h2>Chat with new number</h2>
+      <p class="hint">Sends an approved template. If they reply, a Bitrix lead is created automatically.</p>
+      <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" autocomplete="off" />
+      <select id="newChatTemplate"></select>
+      <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" autocomplete="off" />
+      <input type="password" id="newChatAdminKey" placeholder="Admin key" autocomplete="off" />
+      <div class="dialog-actions">
+        <button type="button" id="newChatCancel" class="secondary">Cancel</button>
+        <button type="submit">Send</button>
+      </div>
+      <span id="newChatStatus" class="save-status"></span>
+    </form>
+  </dialog>
 
 </div>
 <script src="/admin/chat.js"></script>
