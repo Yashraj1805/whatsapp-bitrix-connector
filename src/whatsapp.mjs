@@ -35,6 +35,12 @@ export async function sendTemplate(cfg, input) {
   });
 }
 
+/** Every approved (or pending/rejected) template on this company's workspace — the admin UI's template picker, and nurture.mjs's own source of truth for body text, both read from here. */
+export async function listTemplates(cfg) {
+  const r = await call(cfg, "GET", "/templates");
+  return r.data ?? [];
+}
+
 export async function getContactByPhone(cfg, phone) {
   const r = await call(cfg, "GET", `/contacts?phone=${encodeURIComponent(phone.replace(/^\+/, ""))}`);
   return r.data?.[0] ?? null;

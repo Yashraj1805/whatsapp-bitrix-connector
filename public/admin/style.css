@@ -1,0 +1,137 @@
+:root {
+  --bg: #0f1420;
+  --panel: #161c2c;
+  --panel-border: #262e45;
+  --text: #e8ecf5;
+  --muted: #8a93ab;
+  --accent: #4f7cff;
+  --accent-text: #ffffff;
+  --error: #ff6b6b;
+  --ok: #4fd1a5;
+  font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+#app { max-width: 1000px; margin: 0 auto; padding: 16px; }
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 4px;
+}
+
+h1 { margin: 0; font-size: 1.3rem; }
+.subtitle { margin: 2px 0 0; color: var(--muted); font-size: 0.85rem; }
+
+.company-switch { display: flex; gap: 6px; }
+.company-switch button {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.company-switch button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.panel.muted { color: var(--muted); }
+.panel.error { color: var(--error); border-color: var(--error); }
+
+.panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+
+h2 { margin: 0 0 8px; font-size: 1rem; }
+.hint { color: var(--muted); font-size: 0.82rem; margin: 0 0 10px; }
+
+select, input[type="number"], input[type="password"] {
+  background: #0d1220;
+  border: 1px solid var(--panel-border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.85rem;
+}
+select { min-width: 150px; }
+input[type="number"] { width: 60px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--panel-border); }
+td { padding: 8px; border-bottom: 1px solid var(--panel-border); vertical-align: middle; }
+tr:last-child td { border-bottom: none; }
+.stage-name { font-weight: 600; }
+.stage-id { color: var(--muted); font-size: 0.75rem; display: block; }
+
+.hrs-cell { display: flex; align-items: center; gap: 4px; }
+
+.template-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tpl-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  border: 1px solid var(--panel-border);
+}
+.tpl-badge.APPROVED { color: var(--ok); border-color: var(--ok); }
+.tpl-badge.PENDING, .tpl-badge.pending { color: #f0c05a; border-color: #f0c05a; }
+.tpl-badge.REJECTED, .tpl-badge.rejected { color: var(--error); border-color: var(--error); }
+
+.savebar { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 0; padding: 12px 0; }
+#saveBtn {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: none;
+  border-radius: 8px;
+  padding: 10px 20px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+#saveBtn:disabled { opacity: 0.5; cursor: default; }
+.save-status { font-size: 0.85rem; color: var(--muted); }
+.save-status.ok { color: var(--ok); }
+.save-status.error { color: var(--error); }
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 20px;
+  width: 300px;
+}
+dialog::backdrop { background: rgba(0,0,0,0.6); }
+#authForm { display: flex; flex-direction: column; gap: 10px; }
+#authForm button {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: none;
+  border-radius: 8px;
+  padding: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  table, thead, tbody, th, td, tr { display: block; }
+  thead { display: none; }
+  td { border-bottom: none; padding: 4px 0; }
+  tr { border-bottom: 1px solid var(--panel-border); padding: 10px 0; }
+  select { width: 100%; margin-top: 2px; }
+}

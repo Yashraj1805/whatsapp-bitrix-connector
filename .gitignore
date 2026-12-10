@@ -2,3 +2,7 @@ node_modules/
 .env
 .env.local
 *.log
+# Admin UI's saved stage-mapping overrides — operational state, not code.
+# See src/config-store.mjs for why this doesn't survive a Railway redeploy
+# without a volume mounted at CONFIG_DIR.
+config/

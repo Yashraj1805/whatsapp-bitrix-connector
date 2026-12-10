@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WhatsApp ↔ Bitrix — Stage Mapping</title>
+<link rel="stylesheet" href="/admin/style.css" />
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div>
+      <h1>WhatsApp ↔ Bitrix</h1>
+      <p class="subtitle">Stage &rarr; template mapping</p>
+    </div>
+    <div class="company-switch" id="companySwitch">
+      <button data-company="ACR" class="active">ACR</button>
+      <button data-company="GT">GT</button>
+      <button data-company="HH">HH</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <div id="loading" class="panel muted">Loading…</div>
+    <div id="errorBox" class="panel error" hidden></div>
+
+    <section id="content" hidden>
+
+      <div class="panel">
+        <h2>Welcome / entry template</h2>
+        <p class="hint">Sent the moment a brand-new lead shows up (from a WhatsApp message, or from a lead created any other way in Bitrix).</p>
+        <select id="welcomeTemplate"></select>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Per-stage sequence</h2>
+          <span class="hint">Entry fires on moving into the stage. Nudge/Final fire if the lead stays quiet, and only while it's still in that stage.</span>
+        </div>
+        <table id="stageTable">
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Entry template</th>
+              <th>Nudge template</th>
+              <th>after (hrs)</th>
+              <th>Final template</th>
+              <th>after (hrs)</th>
+            </tr>
+          </thead>
+          <tbody id="stageRows"></tbody>
+        </table>
+      </div>
+
+      <div class="panel templates-panel">
+        <h2>Templates on this workspace</h2>
+        <div id="templateList" class="template-list"></div>
+      </div>
+
+      <div class="savebar">
+        <button id="saveBtn">Save mapping</button>
+        <span id="saveStatus" class="save-status"></span>
+      </div>
+
+    </section>
+  </main>
+
+  <dialog id="authDialog">
+    <form id="authForm">
+      <h2>Admin key</h2>
+      <p class="hint">Ask whoever deployed the connector for this.</p>
+      <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
+      <button type="submit">Continue</button>
+    </form>
+  </dialog>
+
+</div>
+<script src="/admin/app.js"></script>
+</body>
+</html>

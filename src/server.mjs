@@ -1,8 +1,35 @@
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { whatsAppConfig } from "./whatsapp.mjs";
 import { bitrixConfig } from "./bitrix.mjs";
 import { verifyWebhookSignature } from "./verify.mjs";
 import { handleMessageReceived, handleMessageSent, handleLeadStageChange, handleLeadCreated } from "./handlers.mjs";
+import { handleAdminApi } from "./admin-api.mjs";
+
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
+const STATIC_FILES = {
+  "/admin": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin/": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin/index.html": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin/app.js": { file: "admin/app.js", type: "text/javascript; charset=utf-8" },
+  "/admin/style.css": { file: "admin/style.css", type: "text/css; charset=utf-8" },
+};
+
+async function serveStatic(req, res, url) {
+  const entry = STATIC_FILES[url];
+  if (!entry || req.method !== "GET") return false;
+  try {
+    const body = await readFile(path.join(PUBLIC_DIR, entry.file));
+    res.writeHead(200, { "Content-Type": entry.type });
+    res.end(body);
+  } catch {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  }
+  return true;
+}
 
 const PORT = Number(process.env.PORT || 3100);
 
@@ -137,6 +164,25 @@ const server = createServer((req, res) => {
     return;
   }
 
+  const urlPath = req.url.split("?")[0];
+
+  serveStatic(req, res, urlPath).then((handled) => {
+    if (handled) return;
+
+    if (urlPath.startsWith("/admin/api/")) {
+      handleAdminApi(req, res, urlPath).catch((err) => {
+        console.error("unhandled admin-api error", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Internal error" }));
+      });
+      return;
+    }
+
+    routeWebhooks(req, res);
+  });
+});
+
+function routeWebhooks(req, res) {
   const match = req.method === "POST" && req.url.match(/^\/webhooks\/whatsapp-bitrix\/([a-zA-Z]+)\/?$/);
   if (match) {
     handleWebhook(req, res, match[1]).catch((err) => {
@@ -159,7 +205,7 @@ const server = createServer((req, res) => {
 
   res.writeHead(404, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: "Not found" }));
-});
+}
 
 server.listen(PORT, () => {
   console.log(`whatsapp-bitrix-connector listening on :${PORT}`);

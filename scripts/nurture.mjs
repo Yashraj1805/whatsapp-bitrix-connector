@@ -13,7 +13,7 @@
 //   node --env-file=.env scripts/nurture.mjs --company=ACR            # dry run
 //   node --env-file=.env scripts/nurture.mjs --company=ACR --send     # really sends
 
-import { whatsAppConfig, listConversations, listConversationMessages, sendTemplate } from "../src/whatsapp.mjs";
+import { whatsAppConfig, listConversations, listConversationMessages, sendTemplate, listTemplates } from "../src/whatsapp.mjs";
 import { bitrixConfig, findLeadIdByPhone, getLeadForStageCheck } from "../src/bitrix.mjs";
 
 const args = process.argv.slice(2);
@@ -54,9 +54,8 @@ if (configuredStages.length === 0) {
 const staleCutoffHours = Number(process.env[`NURTURE_STALE_CUTOFF_HOURS_${CODE}`] ?? 168);
 
 async function fetchAllTemplateBodies() {
-  const r = await fetch(`${waCfg.baseUrl}/templates`, { headers: { Authorization: `Bearer ${waCfg.apiKey}` } });
-  const j = await r.json();
-  return new Map((j.data ?? []).map((t) => [t.name, t.body_text]));
+  const templates = await listTemplates(waCfg);
+  return new Map(templates.map((t) => [t.name, t.body_text]));
 }
 
 /** The longest non-variable chunk of a template body — stable regardless of what {{1}} etc. get filled with. */

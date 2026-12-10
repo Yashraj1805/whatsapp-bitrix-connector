@@ -4,6 +4,8 @@
  * for this connector.
  */
 
+import { readConfigOverrides } from "./config-store.mjs";
+
 /** "NEW:acr_lead_followup,IN_PROCESS:acr_lead_warm,..." -> { NEW: "acr_lead_followup", ... } */
 function parseStageTemplates(raw) {
   if (!raw) return {};
@@ -39,16 +41,24 @@ function parseStageNurture(raw) {
   );
 }
 
+/**
+ * Config is env vars by default, with the admin UI's saved overrides (see
+ * config-store.mjs) layered on top — read fresh on every call (not cached)
+ * so a save from the UI takes effect on the very next webhook delivery,
+ * with no restart. A field the override file doesn't mention falls back to
+ * its env var, so the UI only needs to store what's actually been changed.
+ */
 export function bitrixConfig(companyCode) {
   const code = companyCode.toUpperCase();
   const webhookUrl = process.env[`BITRIX_WEBHOOK_URL_${code}`];
   if (!webhookUrl) return null;
+  const overrides = readConfigOverrides(code);
   return {
     webhookUrl: webhookUrl.replace(/\/?$/, "/"),
-    welcomeTemplate: process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null,
+    welcomeTemplate: overrides.welcomeTemplate ?? (process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null),
     leadSourceId: process.env[`BITRIX_LEAD_SOURCE_${code}`] || null,
-    stageTemplates: parseStageTemplates(process.env[`BITRIX_STAGE_TEMPLATES_${code}`]),
-    stageNurture: parseStageNurture(process.env[`BITRIX_STAGE_NURTURE_${code}`]),
+    stageTemplates: overrides.stageTemplates ?? parseStageTemplates(process.env[`BITRIX_STAGE_TEMPLATES_${code}`]),
+    stageNurture: overrides.stageNurture ?? parseStageNurture(process.env[`BITRIX_STAGE_NURTURE_${code}`]),
     outboundToken: process.env[`BITRIX_OUTBOUND_TOKEN_${code}`] || null,
     // Separate token: Bitrix issues a distinct application_token per outbound
     // webhook binding, even for a second event on the same portal, so the
@@ -174,4 +184,10 @@ export async function getLeadForWelcomeCheck(cfg, leadId) {
 
 export async function markWelcomeSent(cfg, leadId) {
   await call(cfg, "crm.lead.update", { id: leadId, fields: { [WELCOME_SENT_FIELD]: "Y" } });
+}
+
+/** This company's actual Lead pipeline stages (STATUS_ID + display name), for the admin UI's stage picker — never hardcode these, they differ per Bitrix portal. */
+export async function listLeadStatuses(cfg) {
+  const statuses = await call(cfg, "crm.status.list", { filter: { ENTITY_ID: "STATUS" }, order: { SORT: "ASC" } });
+  return statuses.map((s) => ({ statusId: s.STATUS_ID, name: s.NAME }));
 }
