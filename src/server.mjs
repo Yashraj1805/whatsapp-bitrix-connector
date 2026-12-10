@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { whatsAppConfig } from "./whatsapp.mjs";
 import { bitrixConfig } from "./bitrix.mjs";
 import { verifyWebhookSignature } from "./verify.mjs";
-import { handleMessageReceived, handleMessageSent } from "./handlers.mjs";
+import { handleMessageReceived, handleMessageSent, handleLeadStageChange, handleLeadCreated } from "./handlers.mjs";
 
 const PORT = Number(process.env.PORT || 3100);
 
@@ -68,6 +68,68 @@ function readBody(req) {
   });
 }
 
+/** Bitrix outbound webhooks post `application/x-www-form-urlencoded` with bracket-nested keys like `data[FIELDS][ID]` and `auth[application_token]` — turn that into a plain nested object. */
+function parseBracketedForm(raw) {
+  const out = {};
+  for (const [key, value] of new URLSearchParams(raw)) {
+    const parts = key.split(/\]?\[|\]/).filter(Boolean);
+    let node = out;
+    parts.forEach((part, i) => {
+      if (i === parts.length - 1) node[part] = value;
+      else node = node[part] ??= {};
+    });
+  }
+  return out;
+}
+
+/**
+ * POST /webhooks/bitrix-stage/:company — Bitrix's own outbound webhooks,
+ * registered separately in Bitrix (Applications → Webhooks → Outbound
+ * webhook): one for ONCRMLEADUPDATE, one for ONCRMLEADADD, both pointing at
+ * this same URL. Bitrix issues a distinct `application_token` per outbound
+ * webhook binding even on the same portal, so each event's token is
+ * checked against its own config value (BITRIX_OUTBOUND_TOKEN_* for
+ * ONCRMLEADUPDATE, BITRIX_LEADADD_TOKEN_* for ONCRMLEADADD) — this endpoint
+ * has no HMAC signature, so that token is the only check.
+ */
+async function handleBitrixStageWebhook(req, res, company) {
+  const code = company.toUpperCase();
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  if (!waCfg || !bxCfg || (!bxCfg.outboundToken && !bxCfg.leadAddToken)) {
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "This company's stage webhook isn't configured" }));
+    return;
+  }
+
+  const raw = await readBody(req);
+  const body = parseBracketedForm(raw);
+  const token = body.auth?.application_token;
+  const validTokens = [bxCfg.outboundToken, bxCfg.leadAddToken].filter(Boolean);
+  if (!validTokens.includes(token)) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Bad application token" }));
+    return;
+  }
+
+  const leadId = body.data?.FIELDS?.ID;
+  try {
+    if (body.event === "ONCRMLEADUPDATE" && leadId && token === bxCfg.outboundToken) {
+      await handleLeadStageChange(waCfg, bxCfg, leadId);
+    } else if (body.event === "ONCRMLEADADD" && leadId && token === bxCfg.leadAddToken) {
+      await handleLeadCreated(waCfg, bxCfg, leadId);
+    }
+  } catch (err) {
+    console.error("bitrix-stage webhook", body.event, err);
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Processing failed" }));
+    return;
+  }
+
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ received: true }));
+}
+
 const server = createServer((req, res) => {
   if (req.method === "GET" && req.url === "/healthz") {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -79,6 +141,16 @@ const server = createServer((req, res) => {
   if (match) {
     handleWebhook(req, res, match[1]).catch((err) => {
       console.error("unhandled webhook error", err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Internal error" }));
+    });
+    return;
+  }
+
+  const stageMatch = req.method === "POST" && req.url.match(/^\/webhooks\/bitrix-stage\/([a-zA-Z]+)\/?$/);
+  if (stageMatch) {
+    handleBitrixStageWebhook(req, res, stageMatch[1]).catch((err) => {
+      console.error("unhandled bitrix-stage webhook error", err);
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Internal error" }));
     });

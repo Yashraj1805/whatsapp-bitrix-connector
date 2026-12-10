@@ -8,7 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "backfill": "node scripts/backfill.mjs"
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "backfill": "node --env-file-if-exists=.env scripts/backfill.mjs",
+    "nurture": "node --env-file-if-exists=.env scripts/nurture.mjs"
   }
 }

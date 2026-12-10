@@ -1,7 +1,7 @@
 // One-time backfill: pushes every existing conversation on TSG's WhatsApp
 // platform for one company into Bitrix24 as a Lead (matched/deduped by
 // phone, same as the live webhook in src/server.mjs), and writes the full
-// chat history into that company's configured chat field.
+// chat history into a single timeline comment on that lead.
 //
 // Never sends any WhatsApp message — the welcome template is only ever
 // sent by the live webhook, and only for a brand-new lead created from a
@@ -11,7 +11,7 @@
 //   node --env-file=.env scripts/backfill.mjs --company=HH --all --yes
 
 import { whatsAppConfig, listConversations, listConversationMessages, formatTranscript } from "../src/whatsapp.mjs";
-import { bitrixConfig, findLeadIdByPhone, createLead, updateLeadChatField } from "../src/bitrix.mjs";
+import { bitrixConfig, findLeadIdByPhone, createLead, upsertChatComment } from "../src/bitrix.mjs";
 
 const args = process.argv.slice(2);
 const CODE = (args.find((a) => a.startsWith("--company="))?.split("=")[1] || "").toUpperCase();
@@ -34,19 +34,12 @@ if (!waCfg) {
 }
 const bxCfg = bitrixConfig(CODE);
 if (!bxCfg) {
-  console.error(`Set BITRIX_WEBHOOK_URL_${CODE} and BITRIX_CHAT_FIELD_${CODE} in .env.`);
+  console.error(`Set BITRIX_WEBHOOK_URL_${CODE} in .env.`);
   process.exit(1);
 }
 
 async function fetchAllConversations(limit) {
-  // listConversations() doesn't paginate on its own (it's also used for a
-  // single phone lookup) -- loop here using the same cursor convention.
-  const conversations = [];
-  let page = await listConversations(waCfg, {});
-  conversations.push(...page);
-  // listConversations only returns the first page's `data`; if the
-  // platform paginates this list, extend listConversations to accept a
-  // cursor and loop here the same way listConversationMessages does.
+  const conversations = await listConversations(waCfg, { all: true });
   return conversations.slice(0, limit);
 }
 
@@ -69,17 +62,17 @@ async function main() {
 
   for (let i = 0; i < conversations.length; i++) {
     const convo = conversations[i];
-    const phone = convo.contact?.phone;
+    const phone = convo.phone;
     if (!phone) {
       skippedNoPhone++;
       continue;
     }
     try {
-      const { id: leadId, created: isNew } = await findOrCreateLead(phone, convo.contact?.name ?? null);
+      const { id: leadId, created: isNew } = await findOrCreateLead(phone, convo.contact_name ?? null);
       if (isNew) created++;
       else matched++;
       const messages = await listConversationMessages(waCfg, convo.id);
-      await updateLeadChatField(bxCfg, leadId, formatTranscript(messages));
+      await upsertChatComment(bxCfg, leadId, formatTranscript(messages));
     } catch (e) {
       errors.push({ conversation: convo.id, error: e.message });
     }

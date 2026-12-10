@@ -4,16 +4,56 @@
  * for this connector.
  */
 
+/** "NEW:acr_lead_followup,IN_PROCESS:acr_lead_warm,..." -> { NEW: "acr_lead_followup", ... } */
+function parseStageTemplates(raw) {
+  if (!raw) return {};
+  return Object.fromEntries(
+    raw
+      .split(",")
+      .map((pair) => pair.trim())
+      .filter(Boolean)
+      .map((pair) => pair.split(":").map((s) => s.trim()))
+  );
+}
+
+/** "NEW:acr_new_nudge:6:acr_new_final:24,WARM:..." -> { NEW: { nudgeTemplate, nudgeHours, finalTemplate, finalHours } } */
+function parseStageNurture(raw) {
+  if (!raw) return {};
+  return Object.fromEntries(
+    raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const [statusId, nudgeTemplate, nudgeHours, finalTemplate, finalHours] = entry.split(":").map((s) => s.trim());
+        return [
+          statusId,
+          {
+            nudgeTemplate: nudgeTemplate || null,
+            nudgeHours: Number(nudgeHours ?? 6),
+            finalTemplate: finalTemplate || null,
+            finalHours: Number(finalHours ?? 24),
+          },
+        ];
+      })
+  );
+}
+
 export function bitrixConfig(companyCode) {
   const code = companyCode.toUpperCase();
   const webhookUrl = process.env[`BITRIX_WEBHOOK_URL_${code}`];
-  const chatField = process.env[`BITRIX_CHAT_FIELD_${code}`];
-  if (!webhookUrl || !chatField) return null;
+  if (!webhookUrl) return null;
   return {
     webhookUrl: webhookUrl.replace(/\/?$/, "/"),
-    chatField,
     welcomeTemplate: process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null,
     leadSourceId: process.env[`BITRIX_LEAD_SOURCE_${code}`] || null,
+    stageTemplates: parseStageTemplates(process.env[`BITRIX_STAGE_TEMPLATES_${code}`]),
+    stageNurture: parseStageNurture(process.env[`BITRIX_STAGE_NURTURE_${code}`]),
+    outboundToken: process.env[`BITRIX_OUTBOUND_TOKEN_${code}`] || null,
+    // Separate token: Bitrix issues a distinct application_token per outbound
+    // webhook binding, even for a second event on the same portal, so the
+    // ONCRMLEADADD binding needs its own token here, not outboundToken.
+    leadAddToken: process.env[`BITRIX_LEADADD_TOKEN_${code}`] || null,
   };
 }
 
@@ -56,6 +96,82 @@ export async function createLead(cfg, { name, phone }) {
   return String(id);
 }
 
-export async function updateLeadChatField(cfg, leadId, transcript) {
-  await call(cfg, "crm.lead.update", { id: leadId, fields: { [cfg.chatField]: transcript } });
+/**
+ * This Bitrix24 instance's text fields use a legacy 3-byte charset: writing
+ * any character outside the Basic Multilingual Plane (emoji, etc.) silently
+ * truncates the whole field at that character — confirmed by testing
+ * directly against a real lead. Devanagari and other BMP scripts are fine.
+ */
+function stripNonBmp(text) {
+  return text.replace(/[\u{10000}-\u{10FFFF}]/gu, "");
+}
+
+/**
+ * The chat transcript lives as a single timeline comment on the lead (not
+ * one new comment per message) so a CRE sees the whole conversation right
+ * on the lead's activity feed without hunting for a custom field. The
+ * marker line identifies "our" comment so it can be found and *updated* in
+ * place on every sync, distinguishing it from any other comment already on
+ * the lead (ACR's portal already has an unrelated "OPEN WHATSAPP CHAT" link
+ * comment on some leads from a different, pre-existing integration).
+ */
+const CHAT_COMMENT_MARKER = "[WhatsApp Chat History — auto-synced, do not edit]";
+
+async function findChatCommentId(cfg, leadId) {
+  const comments = await call(cfg, "crm.timeline.comment.list", {
+    filter: { ENTITY_ID: leadId, ENTITY_TYPE: "lead" },
+    select: ["ID", "COMMENT"],
+  });
+  return comments.find((c) => c.COMMENT?.startsWith(CHAT_COMMENT_MARKER))?.ID ?? null;
+}
+
+export async function upsertChatComment(cfg, leadId, transcript) {
+  const comment = `${CHAT_COMMENT_MARKER}\n\n${stripNonBmp(transcript)}`;
+  const existingId = await findChatCommentId(cfg, leadId);
+  if (existingId) {
+    await call(cfg, "crm.timeline.comment.update", { id: existingId, fields: { COMMENT: comment } });
+  } else {
+    await call(cfg, "crm.timeline.comment.add", { fields: { ENTITY_ID: leadId, ENTITY_TYPE: "lead", COMMENT: comment } });
+  }
+}
+
+/** Internal bookkeeping field (not shown to CREs as anything meaningful) — which stage we last sent a stage template for, so a stage-webhook delivery that isn't an actual stage change is a no-op. */
+const NURTURE_STAGE_FIELD = "UF_CRM_NURTURE_LAST_STAGE";
+
+/**
+ * Confirmed live: crm.lead.get can come back with no result (no `error`
+ * either) for a lead that's been deleted or converted to a deal — null
+ * here rather than throwing, so the caller treats it as nothing to do
+ * instead of a 500.
+ */
+export async function getLeadForStageCheck(cfg, leadId) {
+  const lead = await call(cfg, "crm.lead.get", { id: leadId });
+  if (!lead) return null;
+  const phone = lead.PHONE?.[0]?.VALUE ?? null;
+  return { statusId: lead.STATUS_ID, lastNurturedStage: lead[NURTURE_STAGE_FIELD] || null, phone, name: lead.NAME || null };
+}
+
+export async function markStageNurtured(cfg, leadId, statusId) {
+  await call(cfg, "crm.lead.update", { id: leadId, fields: { [NURTURE_STAGE_FIELD]: statusId } });
+}
+
+/**
+ * Internal bookkeeping field — whether the welcome/entry template has
+ * already gone out for this lead. Every lead this connector creates from a
+ * WhatsApp message also fires Bitrix's own ONCRMLEADADD outbound webhook
+ * back at us, so without this flag a WhatsApp-sourced lead would get the
+ * entry template twice: once from the message-received flow, once from the
+ * lead-created flow reacting to the lead it just created.
+ */
+const WELCOME_SENT_FIELD = "UF_CRM_WA_WELCOMED";
+
+export async function getLeadForWelcomeCheck(cfg, leadId) {
+  const lead = await call(cfg, "crm.lead.get", { id: leadId });
+  if (!lead) return null;
+  const phone = lead.PHONE?.[0]?.VALUE ?? null;
+  return { welcomed: lead[WELCOME_SENT_FIELD] === "Y", phone, name: lead.NAME || null };
+}
+
+export async function markWelcomeSent(cfg, leadId) {
+  await call(cfg, "crm.lead.update", { id: leadId, fields: { [WELCOME_SENT_FIELD]: "Y" } });
 }

@@ -40,10 +40,34 @@ export async function getContactByPhone(cfg, phone) {
   return r.data?.[0] ?? null;
 }
 
-export async function listConversations(cfg, { phone } = {}) {
-  const qs = phone ? `?phone=${encodeURIComponent(phone.replace(/^\+/, ""))}` : "";
-  const r = await call(cfg, "GET", `/conversations${qs}`);
-  return r.data ?? [];
+/**
+ * Confirmed against real responses:
+ * - Pagination here is offset/limit with a `total` count (not the
+ *   `next`-cursor convention listConversationMessages uses).
+ * - Each item has `phone` and `contact_name` directly on it, not nested
+ *   under a `contact` object.
+ * - The `?phone=` query param is silently ignored by this endpoint — it
+ *   always returns the same unfiltered page regardless of the value
+ *   passed. Filtering by phone is therefore done client-side here, which
+ *   means a `phone` lookup has to walk every page to be correct, not
+ *   just the first one (this bit real data once during testing: the
+ *   first page's top conversation got matched for an unrelated contact).
+ */
+export async function listConversations(cfg, { phone, all = false } = {}) {
+  const needsAllPages = all || Boolean(phone);
+  const conversations = [];
+  let offset = 0;
+  for (;;) {
+    const qs = offset ? `?offset=${offset}` : "";
+    const r = await call(cfg, "GET", `/conversations${qs}`);
+    conversations.push(...(r.data ?? []));
+    if (!needsAllPages || conversations.length >= (r.total ?? conversations.length)) break;
+    offset += r.limit ?? r.data?.length ?? 0;
+    if (!r.data?.length) break;
+  }
+  if (!phone) return conversations;
+  const target = phone.replace(/^\+/, "");
+  return conversations.filter((c) => (c.phone ?? "").replace(/^\+/, "") === target);
 }
 
 /**
@@ -67,11 +91,18 @@ export async function listConversationMessages(cfg, conversationId) {
   return messages;
 }
 
-/** Plain-text log for the Bitrix chat field — see the caveat on listConversationMessages above. */
+/**
+ * Plain-text log for the Bitrix chat field. Confirmed against a real
+ * conversation: messages use `direction: "out"/"in"` (not "outbound"),
+ * `body` (not `text`), and `created_at` — oldest-first is NOT guaranteed,
+ * so this doesn't assume an order and leaves re-sorting to the caller if
+ * ever needed (today's inbox shows newest-first, which still reads fine
+ * as a log).
+ */
 export function formatTranscript(messages) {
   return messages
     .map((m) => {
-      const who = m.direction === "outbound" || m.sender === "business" || m.from === "business" ? "Us" : "Customer";
+      const who = m.direction === "out" || m.sender === "business" || m.from === "business" ? "Us" : "Customer";
       const body = m.body ?? m.text ?? (m.template ? `[Template: ${m.template}]` : `[${m.type ?? "message"}]`);
       const when = m.created_at ?? m.timestamp ?? "";
       return `[${when}] ${who}: ${body}`;
