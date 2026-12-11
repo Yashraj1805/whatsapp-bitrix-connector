@@ -10,7 +10,7 @@
  * surface later as a failed send in production.
  */
 
-import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, sendTemplate } from "./whatsapp.mjs";
+import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, listCampaigns, sendTemplate } from "./whatsapp.mjs";
 import {
   bitrixConfig,
   listLeadStatuses,
@@ -285,6 +285,64 @@ async function handlePostNewChatSend(req, res, code) {
   json(res, 200, { sent: true, phone });
 }
 
+/** Reads across likely field-name variants rather than assuming exact keys — see listCampaigns() in whatsapp.mjs for why. */
+function summarizeCampaign(c) {
+  return {
+    id: c.id ?? c.campaign_id ?? null,
+    name: c.name ?? c.title ?? "Untitled campaign",
+    status: c.status ?? null,
+    recipients: c.recipients ?? c.total_recipients ?? c.sent_count ?? c.contact_count ?? null,
+    createdAt: c.created_at ?? c.sent_at ?? c.scheduled_at ?? null,
+  };
+}
+
+/**
+ * Backs public/admin/dashboard.html. Pulls directly from the WhatsApp
+ * platform on every load (no local storage of chat/campaign stats) — same
+ * "ask the real source every time" approach as the rest of the admin API.
+ * Gated behind the admin key, same as /state and /config, since this is
+ * aggregate business data across the whole workspace rather than one lead's
+ * own chat.
+ */
+async function handleGetDashboard(req, res) {
+  const codes = ["ACR", "GT", "HH"];
+  const companies = {};
+  for (const code of codes) companies[code] = { configured: false }; // fixed display order, overwritten below once each resolves
+  const totals = { totalChats: 0, openWindow: 0, closedWindow: 0, unread: 0, campaigns: 0 };
+
+  await Promise.all(
+    codes.map(async (code) => {
+      const waCfg = whatsAppConfig(code);
+      if (!waCfg) {
+        companies[code] = { configured: false };
+        return;
+      }
+      const [conversations, campaigns] = await Promise.all([
+        listConversations(waCfg, { all: true }),
+        listCampaigns(waCfg).catch(() => []),
+      ]);
+      const openWindow = conversations.filter((c) => c.window_open).length;
+      const closedWindow = conversations.length - openWindow;
+      const unread = conversations.filter((c) => (c.unread ?? 0) > 0).length;
+      companies[code] = {
+        configured: true,
+        totalChats: conversations.length,
+        openWindow,
+        closedWindow,
+        unread,
+        campaigns: { count: campaigns.length, items: campaigns.map(summarizeCampaign) },
+      };
+      totals.totalChats += conversations.length;
+      totals.openWindow += openWindow;
+      totals.closedWindow += closedWindow;
+      totals.unread += unread;
+      totals.campaigns += campaigns.length;
+    })
+  );
+
+  json(res, 200, { companies, totals });
+}
+
 /** Returns true if it handled the request (caller should stop routing further). */
 export async function handleAdminApi(req, res, url) {
   const m = url.match(/^\/admin\/api\/([a-zA-Z]+)\/state$/);
@@ -292,15 +350,17 @@ export async function handleAdminApi(req, res, url) {
   const mChat = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)$/);
   const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
   const mNewSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/send-new$/);
-  if (!m && !m2 && !mChat && !mChatSend && !mNewSend) return false;
+  const mDash = url === "/admin/api/dashboard";
+  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash) return false;
 
   // The chat view/send routes are reached from a link posted into Bitrix
   // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
   // CRE with access to that lead, same as the pre-existing WhatsApp console
   // link already on these leads — no admin key here. The stage-mapping
-  // config routes (state/config) and send-new (can message ANY number, not
-  // just one lead's own phone) stay behind the admin key.
-  if ((m || m2 || mNewSend) && !checkAuth(req)) {
+  // config routes (state/config), dashboard (aggregate business data), and
+  // send-new (can message ANY number, not just one lead's own phone) stay
+  // behind the admin key.
+  if ((m || m2 || mNewSend || mDash) && !checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
@@ -308,6 +368,7 @@ export async function handleAdminApi(req, res, url) {
   try {
     if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
     else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
+    else if (mDash && req.method === "GET") await handleGetDashboard(req, res);
     else if (mNewSend && req.method === "POST") await handlePostNewChatSend(req, res, mNewSend[1].toUpperCase());
     else if (mChatSend && req.method === "POST") await handlePostChatSend(req, res, mChatSend[1].toUpperCase(), mChatSend[2]);
     else if (mChat && req.method === "GET") await handleGetChat(req, res, mChat[1].toUpperCase(), mChat[2]);

@@ -19,6 +19,9 @@ const STATIC_FILES = {
   "/admin/chat": { file: "admin/chat.html", type: "text/html; charset=utf-8" },
   "/admin/chat.html": { file: "admin/chat.html", type: "text/html; charset=utf-8" },
   "/admin/chat.js": { file: "admin/chat.js", type: "text/javascript; charset=utf-8" },
+  "/admin/dashboard": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
+  "/admin/dashboard.html": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
+  "/admin/dashboard.js": { file: "admin/dashboard.js", type: "text/javascript; charset=utf-8" },
 };
 
 async function serveStatic(req, res, url) {

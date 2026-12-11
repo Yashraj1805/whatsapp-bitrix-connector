@@ -98,6 +98,13 @@ tr:last-child td { border-bottom: none; }
 .tpl-badge.PENDING, .tpl-badge.pending { color: #f0c05a; border-color: #f0c05a; }
 .tpl-badge.REJECTED, .tpl-badge.rejected { color: var(--error); border-color: var(--error); }
 
+/* Dashboard */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-bottom: 4px; }
+.stat-tile { background: #0d1220; border: 1px solid var(--panel-border); border-radius: 10px; padding: 12px; text-align: center; }
+.stat-value { font-size: 1.6rem; font-weight: 700; }
+.stat-label { color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
+.campaigns-heading { margin-top: 18px; }
+
 .savebar { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 0; padding: 12px 0; }
 #saveBtn {
   background: var(--accent);

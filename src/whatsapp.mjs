@@ -77,6 +77,28 @@ export async function listConversations(cfg, { phone, all = false } = {}) {
 }
 
 /**
+ * Bulk broadcast campaigns run from the WhatsApp platform's own console
+ * (this connector never creates one) — surfaced read-only on the admin
+ * dashboard. Paginated the same offset/limit way as listConversations.
+ * Field names on a campaign item haven't been confirmed against a real one
+ * yet (ACR's workspace had zero at the time this was written), so the
+ * dashboard reads across likely variants defensively rather than assuming
+ * exact keys.
+ */
+export async function listCampaigns(cfg) {
+  const campaigns = [];
+  let offset = 0;
+  for (;;) {
+    const qs = offset ? `?offset=${offset}` : "";
+    const r = await call(cfg, "GET", `/campaigns${qs}`);
+    campaigns.push(...(r.data ?? []));
+    if (!r.data?.length || campaigns.length >= (r.total ?? campaigns.length)) break;
+    offset += r.limit ?? r.data.length;
+  }
+  return campaigns;
+}
+
+/**
  * Every message in a conversation, following a `next` cursor if present.
  * The exact field names on each message (sender/direction, body/text,
  * created_at/timestamp) haven't been confirmed against a live response —
