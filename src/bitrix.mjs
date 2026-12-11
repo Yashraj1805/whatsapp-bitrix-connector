@@ -141,7 +141,11 @@ const CHAT_COMMENT_MARKER = "[WhatsApp Chat History — auto-synced, do not edit
 // transcript comment does; kept as its own standalone comment instead,
 // matching how the portal's pre-existing "OPEN WHATSAPP CHAT" link is its
 // own comment rather than mixed into any transcript.
-const CHAT_LINK_MARKER = "[Open Live Chat — auto-synced, do not edit]";
+//
+// No marker line here (unlike CHAT_COMMENT_MARKER below) — the CRE sees only
+// the button-like link, nothing else. "Already posted" is instead detected
+// by checking whether any existing comment already contains this lead's
+// chat URL.
 
 async function findCommentIdByMarker(cfg, leadId, marker) {
   const comments = await call(cfg, "crm.timeline.comment.list", {
@@ -175,9 +179,13 @@ export async function upsertChatComment(cfg, leadId, transcript) {
  */
 export async function upsertChatLinkComment(cfg, leadId, chatUrl) {
   if (!chatUrl) return;
-  const existingId = await findCommentIdByMarker(cfg, leadId, CHAT_LINK_MARKER);
-  if (existingId) return;
-  const comment = `${CHAT_LINK_MARKER}\n[URL=${chatUrl}]▶ OPEN LIVE CHAT ▶[/URL]`;
+  const comments = await call(cfg, "crm.timeline.comment.list", {
+    filter: { ENTITY_ID: leadId, ENTITY_TYPE: "lead" },
+    select: ["ID", "COMMENT"],
+  });
+  const alreadyPosted = comments.some((c) => c.COMMENT?.includes(chatUrl));
+  if (alreadyPosted) return;
+  const comment = `[URL=${chatUrl}]▶ OPEN LIVE CHAT ▶[/URL]`;
   await call(cfg, "crm.timeline.comment.add", { fields: { ENTITY_ID: leadId, ENTITY_TYPE: "lead", COMMENT: comment } });
 }
 
