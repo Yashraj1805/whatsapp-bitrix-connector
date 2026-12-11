@@ -105,6 +105,25 @@ tr:last-child td { border-bottom: none; }
 .stat-label { color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
 .campaigns-heading { margin-top: 18px; }
 
+/* Onboarding */
+.status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; font-size: 0.85rem; }
+.webhook-row { margin-bottom: 16px; }
+.webhook-row:last-of-type { margin-bottom: 8px; }
+.webhook-label { font-weight: 600; font-size: 0.85rem; margin-bottom: 4px; }
+.webhook-url {
+  background: #0d1220;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  word-break: break-all;
+  margin-bottom: 6px;
+}
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 0.85rem; }
+.field input { width: 100%; }
+.field span { color: var(--muted); font-size: 0.8rem; }
+
 .savebar { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 0; padding: 12px 0; }
 #saveBtn {
   background: var(--accent);

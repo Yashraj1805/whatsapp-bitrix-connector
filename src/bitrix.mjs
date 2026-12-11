@@ -50,9 +50,12 @@ function parseStageNurture(raw) {
  */
 export function bitrixConfig(companyCode) {
   const code = companyCode.toUpperCase();
-  const webhookUrl = process.env[`BITRIX_WEBHOOK_URL_${code}`];
-  if (!webhookUrl) return null;
   const overrides = readConfigOverrides(code);
+  // Lets a company be onboarded entirely through the admin UI (see
+  // handlePostConnection in admin-api.mjs) with no env vars at all, not just
+  // override individual fields of an already env-configured company.
+  const webhookUrl = overrides.webhookUrl || process.env[`BITRIX_WEBHOOK_URL_${code}`];
+  if (!webhookUrl) return null;
   return {
     code,
     webhookUrl: webhookUrl.replace(/\/?$/, "/"),
@@ -60,11 +63,11 @@ export function bitrixConfig(companyCode) {
     leadSourceId: process.env[`BITRIX_LEAD_SOURCE_${code}`] || null,
     stageTemplates: overrides.stageTemplates ?? parseStageTemplates(process.env[`BITRIX_STAGE_TEMPLATES_${code}`]),
     stageNurture: overrides.stageNurture ?? parseStageNurture(process.env[`BITRIX_STAGE_NURTURE_${code}`]),
-    outboundToken: process.env[`BITRIX_OUTBOUND_TOKEN_${code}`] || null,
+    outboundToken: overrides.outboundToken || process.env[`BITRIX_OUTBOUND_TOKEN_${code}`] || null,
     // Separate token: Bitrix issues a distinct application_token per outbound
     // webhook binding, even for a second event on the same portal, so the
     // ONCRMLEADADD binding needs its own token here, not outboundToken.
-    leadAddToken: process.env[`BITRIX_LEADADD_TOKEN_${code}`] || null,
+    leadAddToken: overrides.leadAddToken || process.env[`BITRIX_LEADADD_TOKEN_${code}`] || null,
   };
 }
 

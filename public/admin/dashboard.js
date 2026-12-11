@@ -79,7 +79,14 @@ function renderCampaignTable(items) {
 
 function renderCompanyPanel(code, data) {
   if (!data.configured) {
-    return `<div class="panel muted"><h2>${code}</h2><p class="hint">Not configured on this connector.</p></div>`;
+    return `
+      <div class="panel muted">
+        <div class="panel-head">
+          <h2>${code}</h2>
+          <a class="bitrix-link" href="/admin/onboarding?company=${code}">↗ Add company</a>
+        </div>
+        <p class="hint">Not configured on this connector.</p>
+      </div>`;
   }
   return `
     <div class="panel">

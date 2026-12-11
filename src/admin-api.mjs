@@ -119,6 +119,80 @@ async function handlePostConfig(req, res, code) {
   }
 }
 
+/** The two URLs a new company's WhatsApp platform / Bitrix portal need to be pointed at — see handleWebhook / handleBitrixStageWebhook in server.mjs. Null when PUBLIC_BASE_URL isn't set (same fallback as chatUrlFor in handlers.mjs). */
+function onboardingWebhookUrls(code) {
+  const base = process.env.PUBLIC_BASE_URL;
+  if (!base) return null;
+  const root = base.replace(/\/$/, "");
+  const lower = code.toLowerCase();
+  return {
+    whatsappInbound: `${root}/webhooks/whatsapp-bitrix/${lower}`,
+    bitrixOutbound: `${root}/webhooks/bitrix-stage/${lower}`,
+  };
+}
+
+/**
+ * Backs the "Add a company" onboarding page. Reports only whether each
+ * credential is already set, never the value itself, so a page reload
+ * doesn't echo a secret back over the wire — the save form below treats a
+ * blank field as "leave unchanged", not "clear".
+ */
+async function handleGetConnection(req, res, code) {
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  json(res, 200, {
+    configured: Boolean(waCfg && bxCfg),
+    webhookUrls: onboardingWebhookUrls(code),
+    webhookUrlSet: Boolean(bxCfg?.webhookUrl),
+    outboundTokenSet: Boolean(bxCfg?.outboundToken),
+    leadAddTokenSet: Boolean(bxCfg?.leadAddToken),
+    whatsappApiKeySet: Boolean(waCfg?.apiKey),
+    whatsappWebhookSecretSet: Boolean(waCfg?.webhookSecret),
+  });
+}
+
+/**
+ * Saves GT/HH's (or any company's) connection credentials — WhatsApp API
+ * key/webhook secret and Bitrix inbound webhook URL/outbound tokens —
+ * through the admin UI instead of Railway env vars, per the user's explicit
+ * choice to accept that this resets on redeploy (no persistent volume;
+ * same caveat as the stage-mapping overrides already saved this way). A
+ * blank field in the request means "don't touch this one", not "erase it",
+ * so the onboarding form can be submitted a field at a time as values come
+ * in from registering the two webhook URLs elsewhere.
+ */
+async function handlePostConnection(req, res, code) {
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    return json(res, 400, { error: "Body must be JSON" });
+  }
+
+  const overrides = {};
+  const set = (key, value) => {
+    if (typeof value === "string" && value.trim()) overrides[key] = value.trim();
+  };
+  set("webhookUrl", body.webhookUrl);
+  set("outboundToken", body.outboundToken);
+  set("leadAddToken", body.leadAddToken);
+  set("whatsappApiKey", body.whatsappApiKey);
+  set("whatsappWebhookSecret", body.whatsappWebhookSecret);
+
+  if (overrides.webhookUrl) {
+    try {
+      new URL(overrides.webhookUrl);
+    } catch {
+      return json(res, 422, { error: "webhookUrl isn't a valid URL" });
+    }
+  }
+
+  if (Object.keys(overrides).length === 0) return json(res, 422, { error: "Nothing to save — every field was blank" });
+
+  writeConfigOverrides(code, overrides);
+  json(res, 200, { saved: true, fieldsSaved: Object.keys(overrides) });
+}
+
 /** A standard Bitrix field's value is a plain scalar; PHONE/EMAIL-type fields are arrays of {VALUE}. An "enumeration" field's value is its option's numeric ID, not the label a CRE sees — resolved via that field's def.items. Returns null for anything empty, so the sidebar only shows fields that actually have something in them — same as the reference console, which doesn't show blanks either. */
 function formatFieldValue(v, def) {
   if (v == null || v === "") return null;
@@ -351,16 +425,17 @@ export async function handleAdminApi(req, res, url) {
   const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
   const mNewSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/send-new$/);
   const mDash = url === "/admin/api/dashboard";
-  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash) return false;
+  const mConn = url.match(/^\/admin\/api\/([a-zA-Z]+)\/connection$/);
+  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash && !mConn) return false;
 
   // The chat view/send routes are reached from a link posted into Bitrix
   // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
   // CRE with access to that lead, same as the pre-existing WhatsApp console
   // link already on these leads — no admin key here. The stage-mapping
-  // config routes (state/config), dashboard (aggregate business data), and
-  // send-new (can message ANY number, not just one lead's own phone) stay
-  // behind the admin key.
-  if ((m || m2 || mNewSend || mDash) && !checkAuth(req)) {
+  // config routes (state/config), dashboard (aggregate business data),
+  // connection (API keys/webhook secrets), and send-new (can message ANY
+  // number, not just one lead's own phone) stay behind the admin key.
+  if ((m || m2 || mNewSend || mDash || mConn) && !checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
@@ -369,6 +444,8 @@ export async function handleAdminApi(req, res, url) {
     if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
     else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
     else if (mDash && req.method === "GET") await handleGetDashboard(req, res);
+    else if (mConn && req.method === "GET") await handleGetConnection(req, res, mConn[1].toUpperCase());
+    else if (mConn && req.method === "POST") await handlePostConnection(req, res, mConn[1].toUpperCase());
     else if (mNewSend && req.method === "POST") await handlePostNewChatSend(req, res, mNewSend[1].toUpperCase());
     else if (mChatSend && req.method === "POST") await handlePostChatSend(req, res, mChatSend[1].toUpperCase(), mChatSend[2]);
     else if (mChat && req.method === "GET") await handleGetChat(req, res, mChat[1].toUpperCase(), mChat[2]);

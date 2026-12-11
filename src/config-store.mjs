@@ -28,11 +28,19 @@ export function readConfigOverrides(code) {
   }
 }
 
-/** Atomic-ish write (write to a temp file, then rename) so a crash mid-write can't leave a half-written, unparseable JSON file behind. */
+/**
+ * Merges onto whatever's already saved rather than replacing the file
+ * outright — a save from the stage-mapping page and a save from the
+ * connection-credentials page touch different keys of the same file, and
+ * neither should blow away the other's fields. Atomic-ish write (temp file,
+ * then rename) so a crash mid-write can't leave a half-written,
+ * unparseable JSON file behind.
+ */
 export function writeConfigOverrides(code, overrides) {
+  const merged = { ...readConfigOverrides(code), ...overrides };
   mkdirSync(CONFIG_DIR, { recursive: true });
   const target = filePath(code);
   const tmp = `${target}.tmp`;
-  writeFileSync(tmp, JSON.stringify(overrides, null, 2));
+  writeFileSync(tmp, JSON.stringify(merged, null, 2));
   renameSync(tmp, target);
 }

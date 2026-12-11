@@ -3,12 +3,18 @@
  * Base URL: https://whatsapp.thesachdevgroup.com/v1, auth: `Authorization: Bearer <key>`.
  */
 
+import { readConfigOverrides } from "./config-store.mjs";
+
 export function whatsAppConfig(companyCode) {
   const code = companyCode.toUpperCase();
+  const overrides = readConfigOverrides(code);
+  // Lets a company be onboarded entirely through the admin UI (see
+  // handlePostConnection in admin-api.mjs) with no env vars at all, not just
+  // override individual fields of an already env-configured company.
   const baseUrl = process.env.WHATSAPP_API_BASE_URL;
-  const apiKey = process.env[`WHATSAPP_API_KEY_${code}`];
+  const apiKey = overrides.whatsappApiKey || process.env[`WHATSAPP_API_KEY_${code}`];
   if (!baseUrl || !apiKey) return null;
-  return { baseUrl, apiKey, webhookSecret: process.env[`WHATSAPP_WEBHOOK_SECRET_${code}`] || null };
+  return { baseUrl, apiKey, webhookSecret: overrides.whatsappWebhookSecret || process.env[`WHATSAPP_WEBHOOK_SECRET_${code}`] || null };
 }
 
 class WhatsAppApiError extends Error {}

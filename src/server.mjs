@@ -22,6 +22,9 @@ const STATIC_FILES = {
   "/admin/dashboard": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
   "/admin/dashboard.html": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
   "/admin/dashboard.js": { file: "admin/dashboard.js", type: "text/javascript; charset=utf-8" },
+  "/admin/onboarding": { file: "admin/onboarding.html", type: "text/html; charset=utf-8" },
+  "/admin/onboarding.html": { file: "admin/onboarding.html", type: "text/html; charset=utf-8" },
+  "/admin/onboarding.js": { file: "admin/onboarding.js", type: "text/javascript; charset=utf-8" },
 };
 
 async function serveStatic(req, res, url) {
