@@ -6,44 +6,66 @@
 <title>WhatsApp ↔ Bitrix — Dashboard</title>
 <link rel="stylesheet" href="/admin/style.css" />
 </head>
-<body>
-<div id="app">
+<body data-page="dashboard">
 
-  <header class="topbar">
-    <div>
-      <h1>WhatsApp ↔ Bitrix</h1>
-      <p class="subtitle">Dashboard</p>
-    </div>
-    <a class="bitrix-link" href="/admin">↗ Stage mapping</a>
-    <a class="bitrix-link" href="/admin/onboarding">↗ Add company</a>
-  </header>
-
-  <main id="main">
-    <div id="loading" class="panel muted">Loading…</div>
-    <div id="errorBox" class="panel error" hidden></div>
-
-    <section id="content" hidden>
-
-      <div class="panel">
-        <h2>All companies</h2>
-        <div class="stat-grid" id="totalsGrid"></div>
-      </div>
-
-      <div id="companyPanels"></div>
-
-    </section>
-  </main>
-
-  <dialog id="authDialog">
-    <form id="authForm">
-      <h2>Admin key</h2>
-      <p class="hint">Ask whoever deployed the connector for this.</p>
-      <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
-      <button type="submit">Continue</button>
-    </form>
-  </dialog>
-
+<div class="mobile-topbar">
+  <button class="nav-toggle" id="navToggle" aria-label="Open menu">☰</button>
+  <span class="brand-mini">WhatsApp ↔ Bitrix</span>
 </div>
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-mark">WB</div>
+      <div>
+        <p class="brand-name">WhatsApp ↔ Bitrix</p>
+        <p class="subtitle">Connector console</p>
+      </div>
+    </div>
+    <div class="nav-section-label">Console</div>
+    <a class="nav-link" data-page="dashboard" href="/admin/dashboard"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span> Dashboard</a>
+    <a class="nav-link" data-page="stage" href="/admin"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></span> Stage mapping</a>
+    <a class="nav-link" data-page="onboarding" href="/admin/onboarding"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span> Add company</a>
+    <div class="sidebar-footer">Connects each company's Bitrix24 portal to whatsapp.thesachdevgroup.com.</div>
+  </nav>
+
+  <div class="main">
+    <div class="main-inner">
+
+      <header class="page-head">
+        <h1>Dashboard</h1>
+        <p class="hint">Live chat and campaign counts across every connected company.</p>
+      </header>
+
+      <div id="loading" class="panel muted">Loading…</div>
+      <div id="errorBox" class="panel error" hidden></div>
+
+      <section id="content" hidden>
+
+        <div class="panel">
+          <h2>All companies</h2>
+          <div class="stat-grid" id="totalsGrid"></div>
+        </div>
+
+        <div id="companyPanels"></div>
+
+      </section>
+    </div>
+  </div>
+</div>
+
+<dialog id="authDialog">
+  <form id="authForm">
+    <h2>Admin key</h2>
+    <p class="hint">Ask whoever deployed the connector for this.</p>
+    <label class="sr-only" for="authInput">Admin key</label>
+    <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
+    <button type="submit">Continue</button>
+  </form>
+</dialog>
+
+<script src="/admin/nav.js"></script>
 <script src="/admin/dashboard.js"></script>
 </body>
 </html>

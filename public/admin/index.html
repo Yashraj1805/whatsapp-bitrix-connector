@@ -3,102 +3,134 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>WhatsApp ↔ Bitrix — Stage Mapping</title>
+<title>WhatsApp ↔ Bitrix — Stage mapping</title>
 <link rel="stylesheet" href="/admin/style.css" />
 </head>
-<body>
-<div id="app">
+<body data-page="stage">
 
-  <header class="topbar">
-    <div>
-      <h1>WhatsApp ↔ Bitrix</h1>
-      <p class="subtitle">Stage &rarr; template mapping</p>
-    </div>
-    <a class="bitrix-link" href="/admin/dashboard">↗ Dashboard</a>
-    <a class="bitrix-link" href="/admin/onboarding">↗ Add company</a>
-    <div class="company-switch" id="companySwitch">
-      <button data-company="ACR" class="active">ACR</button>
-      <button data-company="GT">GT</button>
-      <button data-company="HH">HH</button>
-    </div>
-  </header>
-
-  <main id="main">
-    <div id="loading" class="panel muted">Loading…</div>
-    <div id="errorBox" class="panel error" hidden></div>
-
-    <section id="content" hidden>
-
-      <div class="panel">
-        <h2>Open a lead's chat</h2>
-        <p class="hint">Also linked automatically from each lead's synced chat comment in Bitrix ("Open live chat").</p>
-        <form id="openChatForm" class="hrs-cell">
-          <input type="text" id="openChatLeadId" placeholder="Lead ID" style="width:140px" />
-          <button type="submit">Open chat</button>
-        </form>
-      </div>
-
-      <div class="panel">
-        <h2>Start a new chat</h2>
-        <p class="hint">For a number with no Bitrix lead yet. If they reply, a lead gets created automatically — same as any other inbound WhatsApp message.</p>
-        <form id="newChatForm" class="hrs-cell">
-          <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" style="width:160px" />
-          <select id="newChatTemplate"></select>
-          <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" style="width:140px" />
-          <button type="submit">Send</button>
-          <span id="newChatStatus" class="save-status"></span>
-        </form>
-      </div>
-
-      <div class="panel">
-        <h2>Welcome / entry template</h2>
-        <p class="hint">Sent the moment a brand-new lead shows up (from a WhatsApp message, or from a lead created any other way in Bitrix).</p>
-        <select id="welcomeTemplate"></select>
-      </div>
-
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Per-stage sequence</h2>
-          <span class="hint">Entry fires on moving into the stage. Nudge/Final fire if the lead stays quiet, and only while it's still in that stage.</span>
-        </div>
-        <table id="stageTable">
-          <thead>
-            <tr>
-              <th>Stage</th>
-              <th>Entry template</th>
-              <th>Nudge template</th>
-              <th>after (hrs)</th>
-              <th>Final template</th>
-              <th>after (hrs)</th>
-            </tr>
-          </thead>
-          <tbody id="stageRows"></tbody>
-        </table>
-      </div>
-
-      <div class="panel templates-panel">
-        <h2>Templates on this workspace</h2>
-        <div id="templateList" class="template-list"></div>
-      </div>
-
-      <div class="savebar">
-        <button id="saveBtn">Save mapping</button>
-        <span id="saveStatus" class="save-status"></span>
-      </div>
-
-    </section>
-  </main>
-
-  <dialog id="authDialog">
-    <form id="authForm">
-      <h2>Admin key</h2>
-      <p class="hint">Ask whoever deployed the connector for this.</p>
-      <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
-      <button type="submit">Continue</button>
-    </form>
-  </dialog>
-
+<div class="mobile-topbar">
+  <button class="nav-toggle" id="navToggle" aria-label="Open menu">☰</button>
+  <span class="brand-mini">WhatsApp ↔ Bitrix</span>
 </div>
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-mark">WB</div>
+      <div>
+        <p class="brand-name">WhatsApp ↔ Bitrix</p>
+        <p class="subtitle">Connector console</p>
+      </div>
+    </div>
+    <div class="nav-section-label">Console</div>
+    <a class="nav-link" data-page="dashboard" href="/admin/dashboard"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span> Dashboard</a>
+    <a class="nav-link" data-page="stage" href="/admin"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></span> Stage mapping</a>
+    <a class="nav-link" data-page="onboarding" href="/admin/onboarding"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span> Add company</a>
+    <div class="sidebar-footer">Connects each company's Bitrix24 portal to whatsapp.thesachdevgroup.com.</div>
+  </nav>
+
+  <div class="main">
+    <div class="main-inner">
+
+      <header class="page-head">
+        <div class="panel-head">
+          <div>
+            <h1>Stage mapping</h1>
+            <p class="subtitle hint">Choose which WhatsApp template fires on each Bitrix lead stage, per company.</p>
+          </div>
+          <div class="company-switch" id="companySwitch">
+            <button data-company="ACR">ACR</button>
+            <button data-company="GT">GT</button>
+            <button data-company="HH">HH</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="loading" class="panel muted">Loading…</div>
+      <div id="errorBox" class="panel error" hidden></div>
+
+      <section id="content" hidden>
+
+        <div class="panel">
+          <h2>Open a lead's chat</h2>
+          <p class="hint">Also linked automatically from each lead's synced chat comment in Bitrix ("Open live chat").</p>
+          <form id="openChatForm" class="inline-actions">
+            <label class="sr-only" for="openChatLeadId">Lead ID</label>
+            <input type="text" id="openChatLeadId" placeholder="Lead ID" style="width:140px" />
+            <button type="submit">Open chat</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h2>Start a new chat</h2>
+          <p class="hint">For a number with no Bitrix lead yet. If they reply, a lead gets created automatically — same as any other inbound WhatsApp message.</p>
+          <form id="newChatForm" class="inline-actions">
+            <label class="sr-only" for="newChatPhone">Phone number</label>
+            <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" style="width:160px" />
+            <label class="sr-only" for="newChatTemplate">Template</label>
+            <select id="newChatTemplate"></select>
+            <label class="sr-only" for="newChatVariable">Customer name</label>
+            <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" style="width:140px" />
+            <button type="submit">Send</button>
+            <span id="newChatStatus" class="save-status"></span>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h2>Welcome message template</h2>
+          <p class="hint">Sent the moment a brand-new lead shows up (from a WhatsApp message, or from a lead created any other way in Bitrix).</p>
+          <select id="welcomeTemplate"></select>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Per-stage sequence</h2>
+            <span class="hint">Entry fires on moving into the stage. Nudge/Final fire if the lead stays quiet, and only while it's still in that stage.</span>
+          </div>
+          <div class="table-scroll">
+            <table id="stageTable">
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Entry template</th>
+                  <th>Nudge template</th>
+                  <th>after</th>
+                  <th>Final template</th>
+                  <th>after</th>
+                </tr>
+              </thead>
+              <tbody id="stageRows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel templates-panel">
+          <h2>Templates on this workspace</h2>
+          <div id="templateList" class="template-list"></div>
+        </div>
+
+        <div class="savebar">
+          <button id="saveBtn">Save mapping</button>
+          <span id="saveStatus" class="save-status"></span>
+        </div>
+
+      </section>
+    </div>
+  </div>
+</div>
+
+<dialog id="authDialog">
+  <form id="authForm">
+    <h2>Admin key</h2>
+    <p class="hint">Ask whoever deployed the connector for this.</p>
+    <label class="sr-only" for="authInput">Admin key</label>
+    <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
+    <button type="submit">Continue</button>
+  </form>
+</dialog>
+
+<script src="/admin/nav.js"></script>
 <script src="/admin/app.js"></script>
 </body>
 </html>

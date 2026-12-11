@@ -37,17 +37,18 @@ function showError(msg) {
   box.textContent = msg || "";
 }
 
-function statTile(label, value) {
-  return `<div class="stat-tile"><div class="stat-value">${value}</div><div class="stat-label">${label}</div></div>`;
+/** `tone` highlights a number worth acting on (unread messages) vs. a plain count. */
+function statTile(label, value, tone) {
+  return `<div class="stat-tile${tone ? ` tone-${tone}` : ""}"><div class="stat-value">${value}</div><div class="stat-label">${label}</div></div>`;
 }
 
 function renderTotals(totals) {
   el("totalsGrid").innerHTML = [
     statTile("Total chats", totals.totalChats),
-    statTile("Open window", totals.openWindow),
+    statTile("Open window", totals.openWindow, "ok"),
     statTile("Closed window", totals.closedWindow),
-    statTile("Unread", totals.unread),
-    statTile("Campaigns shot", totals.campaigns),
+    statTile("Unread", totals.unread, totals.unread > 0 ? "warn" : null),
+    statTile("Campaigns sent", totals.campaigns),
   ].join("");
 }
 
@@ -58,7 +59,7 @@ function formatDate(value) {
 }
 
 function renderCampaignTable(items) {
-  if (!items.length) return `<p class="hint">No campaigns run yet on this workspace.</p>`;
+  if (!items.length) return `<p class="hint">No campaigns sent yet for this company.</p>`;
   const rows = items
     .map(
       (c) => `
@@ -85,7 +86,7 @@ function renderCompanyPanel(code, data) {
           <h2>${code}</h2>
           <a class="bitrix-link" href="/admin/onboarding?company=${code}">↗ Add company</a>
         </div>
-        <p class="hint">Not configured on this connector.</p>
+        <p class="hint">${code} hasn't been set up yet.</p>
       </div>`;
   }
   return `
@@ -96,10 +97,10 @@ function renderCompanyPanel(code, data) {
       </div>
       <div class="stat-grid">
         ${statTile("Total chats", data.totalChats)}
-        ${statTile("Open window", data.openWindow)}
+        ${statTile("Open window", data.openWindow, "ok")}
         ${statTile("Closed window", data.closedWindow)}
-        ${statTile("Unread", data.unread)}
-        ${statTile("Campaigns shot", data.campaigns.count)}
+        ${statTile("Unread", data.unread, data.unread > 0 ? "warn" : null)}
+        ${statTile("Campaigns sent", data.campaigns.count)}
       </div>
       <h2 class="campaigns-heading">Campaigns</h2>
       ${renderCampaignTable(data.campaigns.items)}

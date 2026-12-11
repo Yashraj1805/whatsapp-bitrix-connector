@@ -1,5 +1,5 @@
 const state = {
-  company: new URLSearchParams(location.search).get("company") || "ACR",
+  company: getCompany(),
   adminKey: localStorage.getItem("adminKey") || "",
 };
 
@@ -27,6 +27,7 @@ document.querySelectorAll("#companySwitch button").forEach((btn) => {
     document.querySelectorAll("#companySwitch button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.company = btn.dataset.company;
+    setCompany(state.company);
     history.replaceState(null, "", `/admin/onboarding?company=${state.company}`);
     load();
   });
@@ -53,6 +54,14 @@ function showError(msg) {
   box.hidden = !msg;
   box.textContent = msg || "";
 }
+
+const FIELD_LABELS = {
+  webhookUrl: "Bitrix webhook URL",
+  outboundToken: "Bitrix outbound token",
+  leadAddToken: "Bitrix lead-add token",
+  whatsappApiKey: "WhatsApp API key",
+  whatsappWebhookSecret: "WhatsApp webhook secret",
+};
 
 function statusBadge(ok) {
   return `<span class="tpl-badge ${ok ? "APPROVED" : "pending"}">${ok ? "set" : "not set"}</span>`;
@@ -113,7 +122,7 @@ el("connForm").addEventListener("submit", async (e) => {
   status.className = "save-status";
   try {
     const result = await api(`/admin/api/${state.company}/connection`, { method: "POST", body: JSON.stringify(payload) });
-    status.textContent = `Saved: ${result.fieldsSaved.join(", ")}.`;
+    status.textContent = `Saved: ${result.fieldsSaved.map((f) => FIELD_LABELS[f] || f).join(", ")}.`;
     status.className = "save-status ok";
     await load();
   } catch (e) {

@@ -6,97 +6,124 @@
 <title>WhatsApp ↔ Bitrix — Add a company</title>
 <link rel="stylesheet" href="/admin/style.css" />
 </head>
-<body>
-<div id="app">
+<body data-page="onboarding">
 
-  <header class="topbar">
-    <div>
-      <h1>WhatsApp ↔ Bitrix</h1>
-      <p class="subtitle">Add a company</p>
-    </div>
-    <a class="bitrix-link" href="/admin/dashboard">↗ Dashboard</a>
-    <div class="company-switch" id="companySwitch">
-      <button data-company="ACR" class="active">ACR</button>
-      <button data-company="GT">GT</button>
-      <button data-company="HH">HH</button>
-    </div>
-  </header>
-
-  <main id="main">
-    <div id="loading" class="panel muted">Loading…</div>
-    <div id="errorBox" class="panel error" hidden></div>
-
-    <section id="content" hidden>
-
-      <div class="panel" id="statusPanel"></div>
-
-      <div class="panel">
-        <h2>1. Point WhatsApp and Bitrix at this connector</h2>
-        <p class="hint">Paste these two URLs into the places noted below. Each produces a value you'll paste back in step 2.</p>
-
-        <div class="webhook-row">
-          <div class="webhook-label">WhatsApp platform → this connector</div>
-          <div class="webhook-url" id="urlWhatsapp">—</div>
-          <p class="hint">On whatsapp.thesachdevgroup.com: Settings → Webhooks → add this URL, subscribed to "Message Received", "Session Message Sent" and "Template Message Sent" (not "New Contact Message"). It will show you a <b>webhook secret</b> — copy that for step 2.</p>
-        </div>
-
-        <div class="webhook-row">
-          <div class="webhook-label">Bitrix → this connector</div>
-          <div class="webhook-url" id="urlBitrix">—</div>
-          <p class="hint">In Bitrix: Developer resources → Other → Outbound webhook. Create <b>two</b> bindings pointed at this same URL — one for <b>ONCRMLEADUPDATE</b>, one for <b>ONCRMLEADADD</b>. Each gives you its own <b>application token</b> — copy both for step 2.</p>
-        </div>
-
-        <p class="hint">Also needed, from Bitrix's own side: Developer resources → Other → <b>Inbound</b> webhook (with crm scope) — this gives this connector a URL to call Bitrix's API, separate from the two above.</p>
-      </div>
-
-      <div class="panel">
-        <h2>2. Paste back what those gave you</h2>
-        <p class="hint">Leave a field blank to keep whatever's already saved for it — this form can be filled in over multiple visits as values come in.</p>
-        <form id="connForm">
-          <label class="field">
-            <span>Bitrix inbound webhook URL</span>
-            <input type="text" id="webhookUrl" placeholder="https://yourportal.bitrix24.in/rest/1/xxxxxxxx/" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>Bitrix outbound token — ONCRMLEADUPDATE</span>
-            <input type="text" id="outboundToken" placeholder="application_token" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>Bitrix outbound token — ONCRMLEADADD</span>
-            <input type="text" id="leadAddToken" placeholder="application_token" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>WhatsApp API key</span>
-            <input type="password" id="whatsappApiKey" placeholder="Bearer key for sending messages" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>WhatsApp webhook secret</span>
-            <input type="password" id="whatsappWebhookSecret" placeholder="For verifying inbound deliveries" autocomplete="off" />
-          </label>
-          <div class="savebar">
-            <button type="submit" id="connSaveBtn">Save</button>
-            <span id="connStatus" class="save-status"></span>
-          </div>
-        </form>
-      </div>
-
-      <div class="panel muted">
-        <p class="hint">Once all five are set, this company shows as configured here and on the dashboard. The stage → template mapping (which templates fire on which Bitrix stage) is a separate step on the <a href="/admin">main admin page</a>, after switching to this company there.</p>
-      </div>
-
-    </section>
-  </main>
-
-  <dialog id="authDialog">
-    <form id="authForm">
-      <h2>Admin key</h2>
-      <p class="hint">Ask whoever deployed the connector for this.</p>
-      <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
-      <button type="submit">Continue</button>
-    </form>
-  </dialog>
-
+<div class="mobile-topbar">
+  <button class="nav-toggle" id="navToggle" aria-label="Open menu">☰</button>
+  <span class="brand-mini">WhatsApp ↔ Bitrix</span>
 </div>
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-mark">WB</div>
+      <div>
+        <p class="brand-name">WhatsApp ↔ Bitrix</p>
+        <p class="subtitle">Connector console</p>
+      </div>
+    </div>
+    <div class="nav-section-label">Console</div>
+    <a class="nav-link" data-page="dashboard" href="/admin/dashboard"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span> Dashboard</a>
+    <a class="nav-link" data-page="stage" href="/admin"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></span> Stage mapping</a>
+    <a class="nav-link" data-page="onboarding" href="/admin/onboarding"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span> Add company</a>
+    <div class="sidebar-footer">Connects each company's Bitrix24 portal to whatsapp.thesachdevgroup.com.</div>
+  </nav>
+
+  <div class="main">
+    <div class="main-inner">
+
+      <header class="page-head">
+        <div class="panel-head">
+          <div>
+            <h1>Add a company</h1>
+            <p class="hint">Connect a new company's Bitrix24 portal and WhatsApp workspace to this connector.</p>
+          </div>
+          <div class="company-switch" id="companySwitch">
+            <button data-company="ACR">ACR</button>
+            <button data-company="GT">GT</button>
+            <button data-company="HH">HH</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="loading" class="panel muted">Loading…</div>
+      <div id="errorBox" class="panel error" hidden></div>
+
+      <section id="content" hidden>
+
+        <div class="panel" id="statusPanel"></div>
+
+        <div class="panel">
+          <h2>1. Point WhatsApp and Bitrix at this connector</h2>
+          <p class="hint">Paste these two URLs into the places noted below. Each produces a value you'll paste back in step 2.</p>
+
+          <div class="webhook-row">
+            <div class="webhook-label"><span class="step-num">A</span> WhatsApp platform → this connector</div>
+            <div class="webhook-url" id="urlWhatsapp">—</div>
+            <p class="hint">On whatsapp.thesachdevgroup.com: Settings → Webhooks → add this URL, subscribed to "Message Received", "Session Message Sent" and "Template Message Sent" (not "New Contact Message"). It will show you a <strong>webhook secret</strong> — copy that for step 2.</p>
+          </div>
+
+          <div class="webhook-row">
+            <div class="webhook-label"><span class="step-num">B</span> Bitrix → this connector</div>
+            <div class="webhook-url" id="urlBitrix">—</div>
+            <p class="hint">In Bitrix: Developer resources → Other → Outbound webhook. Create <strong>two</strong> bindings pointed at this same URL — one for <strong>ONCRMLEADUPDATE</strong>, one for <strong>ONCRMLEADADD</strong>. Each gives you its own <strong>application token</strong> — copy both for step 2.</p>
+          </div>
+
+          <p class="hint">Also needed, from Bitrix's own side: Developer resources → Other → <strong>Inbound</strong> webhook (with crm scope) — this gives this connector a URL to call Bitrix's API, separate from the two above.</p>
+        </div>
+
+        <div class="panel">
+          <h2>2. Paste back what those gave you</h2>
+          <p class="hint">Leave a field blank to keep whatever's already saved for it — this form can be filled in over multiple visits as values come in.</p>
+          <form id="connForm">
+            <label class="field">
+              <span>Bitrix inbound webhook URL</span>
+              <input type="text" id="webhookUrl" placeholder="https://yourportal.bitrix24.in/rest/1/xxxxxxxx/" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Bitrix outbound token — ONCRMLEADUPDATE</span>
+              <input type="text" id="outboundToken" placeholder="application_token" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Bitrix outbound token — ONCRMLEADADD</span>
+              <input type="text" id="leadAddToken" placeholder="application_token" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>WhatsApp API key</span>
+              <input type="password" id="whatsappApiKey" placeholder="Bearer key for sending messages" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>WhatsApp webhook secret</span>
+              <input type="password" id="whatsappWebhookSecret" placeholder="For verifying inbound deliveries" autocomplete="off" />
+            </label>
+            <div class="savebar">
+              <button type="submit" id="connSaveBtn">Save connection details</button>
+              <span id="connStatus" class="save-status"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel muted">
+          <p class="hint">Once all five are set, this company shows as configured here and on the dashboard. Stage mapping (which templates fire on which Bitrix stage) is a separate step on the <a href="/admin">stage mapping page</a> — it'll already have this company selected.</p>
+        </div>
+
+      </section>
+    </div>
+  </div>
+</div>
+
+<dialog id="authDialog">
+  <form id="authForm">
+    <h2>Admin key</h2>
+    <p class="hint">Ask whoever deployed the connector for this.</p>
+    <label class="sr-only" for="authInput">Admin key</label>
+    <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
+    <button type="submit">Continue</button>
+  </form>
+</dialog>
+
+<script src="/admin/nav.js"></script>
 <script src="/admin/onboarding.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 const state = {
-  company: "ACR",
+  company: getCompany(),
   adminKey: localStorage.getItem("adminKey") || "",
   data: null, // { stages, templates, config }
 };
@@ -21,11 +21,15 @@ el("authForm").addEventListener("submit", (e) => {
 });
 
 document.querySelectorAll("#companySwitch button").forEach((btn) => {
+  if (btn.dataset.company === state.company) btn.classList.add("active");
+  else btn.classList.remove("active");
   btn.addEventListener("click", () => {
     if (btn.classList.contains("active")) return;
     document.querySelectorAll("#companySwitch button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     state.company = btn.dataset.company;
+    setCompany(state.company);
+    history.replaceState(null, "", `/admin?company=${state.company}`);
     loadState();
   });
 });
@@ -69,12 +73,12 @@ function renderStageRows(data) {
       const nurture = config.stageNurture[s.statusId] || {};
       return `
         <tr data-status="${s.statusId}">
-          <td><span class="stage-name">${s.name}</span><span class="stage-id">${s.statusId}</span></td>
-          <td><select class="entry-select">${templateOptions(templates, entry)}</select></td>
-          <td><select class="nudge-select">${templateOptions(templates, nurture.nudgeTemplate || "")}</select></td>
-          <td><div class="hrs-cell"><input type="number" class="nudge-hours" min="1" value="${nurture.nudgeHours ?? 6}" /></div></td>
-          <td><select class="final-select">${templateOptions(templates, nurture.finalTemplate || "")}</select></td>
-          <td><div class="hrs-cell"><input type="number" class="final-hours" min="1" value="${nurture.finalHours ?? 24}" /></div></td>
+          <td data-label="Stage"><span class="stage-name">${s.name}</span><span class="stage-id">${s.statusId}</span></td>
+          <td data-label="Entry template"><select class="entry-select">${templateOptions(templates, entry)}</select></td>
+          <td data-label="Nudge template"><select class="nudge-select">${templateOptions(templates, nurture.nudgeTemplate || "")}</select></td>
+          <td data-label="Nudge after"><div class="hrs-cell"><input type="number" class="nudge-hours" min="1" value="${nurture.nudgeHours ?? 6}" aria-label="Nudge after, hours" /></div></td>
+          <td data-label="Final template"><select class="final-select">${templateOptions(templates, nurture.finalTemplate || "")}</select></td>
+          <td data-label="Final after"><div class="hrs-cell"><input type="number" class="final-hours" min="1" value="${nurture.finalHours ?? 24}" aria-label="Final after, hours" /></div></td>
         </tr>`;
     })
     .join("");

@@ -15,6 +15,7 @@ const STATIC_FILES = {
   "/admin/": { file: "admin/index.html", type: "text/html; charset=utf-8" },
   "/admin/index.html": { file: "admin/index.html", type: "text/html; charset=utf-8" },
   "/admin/app.js": { file: "admin/app.js", type: "text/javascript; charset=utf-8" },
+  "/admin/nav.js": { file: "admin/nav.js", type: "text/javascript; charset=utf-8" },
   "/admin/style.css": { file: "admin/style.css", type: "text/css; charset=utf-8" },
   "/admin/chat": { file: "admin/chat.html", type: "text/html; charset=utf-8" },
   "/admin/chat.html": { file: "admin/chat.html", type: "text/html; charset=utf-8" },
