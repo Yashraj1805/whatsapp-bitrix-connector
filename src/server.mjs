@@ -33,7 +33,7 @@ async function serveStatic(req, res, url) {
   if (!entry || req.method !== "GET") return false;
   try {
     const body = await readFile(path.join(PUBLIC_DIR, entry.file));
-    res.writeHead(200, { "Content-Type": entry.type });
+    res.writeHead(200, { "Content-Type": entry.type, "Cache-Control": "no-cache" });
     res.end(body);
   } catch {
     res.writeHead(404, { "Content-Type": "application/json" });
