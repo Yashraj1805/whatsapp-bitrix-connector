@@ -105,6 +105,18 @@ export async function listCampaigns(cfg) {
 }
 
 /**
+ * The single most recent message in a conversation — for the dashboard's
+ * WhatsApp-style recent-chats preview list, where fetching every message in
+ * every conversation (listConversationMessages below) would be wasteful.
+ * Confirmed live: `?limit=1` with no `order` param already returns the
+ * newest message first, matching listConversations' own default ordering.
+ */
+export async function getLastMessage(cfg, conversationId) {
+  const r = await call(cfg, "GET", `/conversations/${conversationId}/messages?limit=1`);
+  return r.data?.[0] ?? null;
+}
+
+/**
  * Every message in a conversation, following a `next` cursor if present.
  * The exact field names on each message (sender/direction, body/text,
  * created_at/timestamp) haven't been confirmed against a live response —

@@ -54,26 +54,11 @@
 
         <div class="panel">
           <h2>Open a lead's chat</h2>
-          <p class="hint">Also linked automatically from each lead's synced chat comment in Bitrix ("Open live chat").</p>
+          <p class="hint">Also linked automatically from each lead's synced chat comment in Bitrix ("Open live chat"). Starting a chat with a brand-new number lives on the <a href="/admin/dashboard">Dashboard</a> now.</p>
           <form id="openChatForm" class="inline-actions">
             <label class="sr-only" for="openChatLeadId">Lead ID</label>
             <input type="text" id="openChatLeadId" placeholder="Lead ID" style="width:140px" />
             <button type="submit">Open chat</button>
-          </form>
-        </div>
-
-        <div class="panel">
-          <h2>Start a new chat</h2>
-          <p class="hint">For a number with no Bitrix lead yet. If they reply, a lead gets created automatically — same as any other inbound WhatsApp message.</p>
-          <form id="newChatForm" class="inline-actions">
-            <label class="sr-only" for="newChatPhone">Phone number</label>
-            <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" style="width:160px" />
-            <label class="sr-only" for="newChatTemplate">Template</label>
-            <select id="newChatTemplate"></select>
-            <label class="sr-only" for="newChatVariable">Customer name</label>
-            <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" style="width:140px" />
-            <button type="submit">Send</button>
-            <span id="newChatStatus" class="save-status"></span>
           </form>
         </div>
 

@@ -243,6 +243,19 @@ tbody tr:hover td { background: var(--panel-2); }
 .hrs-cell::after { content: "hrs"; color: var(--muted-2); font-size: 0.72rem; }
 
 .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inline-actions button {
+  background: var(--accent-button);
+  color: var(--accent-text);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 8px 18px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+.inline-actions button:hover { background: var(--accent-hover); }
+.inline-actions button:active { transform: translateY(1px); }
 
 .table-scroll { overflow-x: auto; }
 
@@ -275,6 +288,42 @@ tbody tr:hover td { background: var(--panel-2); }
 .stat-value { font-size: 1.85rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 .stat-label { color: var(--muted); font-size: 0.74rem; margin-top: 3px; }
 .campaigns-heading { margin-top: 20px; }
+
+.chat-list { display: flex; flex-direction: column; gap: 2px; }
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  color: inherit;
+  transition: background 0.12s ease;
+}
+a.chat-row:hover { background: var(--panel-2); }
+.chat-row-nolead { cursor: default; }
+.chat-row .avatar {
+  width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(145deg, #25d366, #128c7e);
+  color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 0.9rem;
+}
+.chat-row-main { flex: 1; min-width: 0; }
+.chat-row-top, .chat-row-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.chat-row-name { font-weight: 600; font-size: 0.88rem; }
+.chat-row-time { color: var(--muted-2); font-size: 0.72rem; flex-shrink: 0; }
+.chat-row-preview {
+  color: var(--muted); font-size: 0.8rem;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.unread-badge {
+  background: #25d366; color: #06290f;
+  font-size: 0.68rem; font-weight: 700;
+  min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+}
 
 /* Onboarding */
 .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 16px; font-size: 0.85rem; }

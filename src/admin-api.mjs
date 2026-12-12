@@ -10,7 +10,7 @@
  * surface later as a failed send in production.
  */
 
-import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, listCampaigns, sendTemplate } from "./whatsapp.mjs";
+import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, listCampaigns, getLastMessage, sendTemplate } from "./whatsapp.mjs";
 import {
   bitrixConfig,
   listLeadStatuses,
@@ -19,6 +19,7 @@ import {
   getLeadFieldDefs,
   getUserName,
   bitrixOrigin,
+  findLeadIdByPhone,
 } from "./bitrix.mjs";
 import { writeConfigOverrides } from "./config-store.mjs";
 import { withPhoneLock } from "./handlers.mjs";
@@ -370,6 +371,51 @@ function summarizeCampaign(c) {
   };
 }
 
+/** `[The customer sent...]`-style system notices from formatTranscript's bracket convention would be noisy in a one-line preview — trimmed to a plain length limit instead, same truncation a real WhatsApp inbox applies. */
+function previewText(msg) {
+  if (!msg) return "";
+  const prefix = msg.direction === "out" ? "You: " : "";
+  const body = (msg.body ?? "").replace(/\s+/g, " ").trim();
+  const truncated = body.length > 90 ? `${body.slice(0, 87)}…` : body;
+  return prefix + truncated;
+}
+
+/**
+ * Backs the dashboard's "Recent chats" list — a WhatsApp-inbox-style strip
+ * (avatar, name/phone, last message preview, time, unread) instead of just
+ * aggregate counts. Resolves each conversation's Bitrix lead id too (so a
+ * row can link straight to that lead's chat view), bounded to the most
+ * recent N conversations since both lookups are per-conversation API calls.
+ */
+async function handleGetRecentChats(req, res, code) {
+  const waCfg = whatsAppConfig(code);
+  const bxCfg = bitrixConfig(code);
+  if (!waCfg) return json(res, 404, { error: "Company not configured" });
+
+  const url = new URL(req.url, "http://localhost");
+  const limit = Math.min(Number(url.searchParams.get("limit")) || 10, 25);
+  const conversations = (await listConversations(waCfg, {})).slice(0, limit);
+
+  const chats = await Promise.all(
+    conversations.map(async (c) => {
+      const [lastMessage, leadId] = await Promise.all([
+        getLastMessage(waCfg, c.id).catch(() => null),
+        bxCfg ? findLeadIdByPhone(bxCfg, c.phone).catch(() => null) : Promise.resolve(null),
+      ]);
+      return {
+        phone: c.phone,
+        name: c.contact_name || c.phone,
+        preview: previewText(lastMessage),
+        lastMessageAt: c.last_message_at,
+        unread: c.unread ?? 0,
+        windowOpen: Boolean(c.window_open),
+        leadId,
+      };
+    })
+  );
+  json(res, 200, { chats });
+}
+
 /**
  * Backs public/admin/dashboard.html. Pulls directly from the WhatsApp
  * platform on every load (no local storage of chat/campaign stats) — same
@@ -426,16 +472,18 @@ export async function handleAdminApi(req, res, url) {
   const mNewSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/send-new$/);
   const mDash = url === "/admin/api/dashboard";
   const mConn = url.match(/^\/admin\/api\/([a-zA-Z]+)\/connection$/);
-  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash && !mConn) return false;
+  const mRecent = url.match(/^\/admin\/api\/([a-zA-Z]+)\/recent-chats$/);
+  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash && !mConn && !mRecent) return false;
 
   // The chat view/send routes are reached from a link posted into Bitrix
   // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
   // CRE with access to that lead, same as the pre-existing WhatsApp console
   // link already on these leads — no admin key here. The stage-mapping
   // config routes (state/config), dashboard (aggregate business data),
-  // connection (API keys/webhook secrets), and send-new (can message ANY
-  // number, not just one lead's own phone) stay behind the admin key.
-  if ((m || m2 || mNewSend || mDash || mConn) && !checkAuth(req)) {
+  // recent-chats (same aggregate-view sensitivity as dashboard), connection
+  // (API keys/webhook secrets), and send-new (can message ANY number, not
+  // just one lead's own phone) stay behind the admin key.
+  if ((m || m2 || mNewSend || mDash || mConn || mRecent) && !checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
@@ -444,6 +492,7 @@ export async function handleAdminApi(req, res, url) {
     if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
     else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
     else if (mDash && req.method === "GET") await handleGetDashboard(req, res);
+    else if (mRecent && req.method === "GET") await handleGetRecentChats(req, res, mRecent[1].toUpperCase());
     else if (mConn && req.method === "GET") await handleGetConnection(req, res, mConn[1].toUpperCase());
     else if (mConn && req.method === "POST") await handlePostConnection(req, res, mConn[1].toUpperCase());
     else if (mNewSend && req.method === "POST") await handlePostNewChatSend(req, res, mNewSend[1].toUpperCase());

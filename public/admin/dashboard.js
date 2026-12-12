@@ -18,8 +18,11 @@ el("authForm").addEventListener("submit", (e) => {
   load();
 });
 
-async function api(path) {
-  const res = await fetch(path, { headers: { "x-admin-key": state.adminKey } });
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", "x-admin-key": state.adminKey, ...(options.headers || {}) },
+  });
   if (res.status === 401) {
     localStorage.removeItem("adminKey");
     state.adminKey = "";
@@ -29,6 +32,15 @@ async function api(path) {
   const body = await res.json();
   if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
   return body;
+}
+
+function templateOptions(templates, selected) {
+  const approved = templates.filter((t) => t.status === "APPROVED");
+  let html = `<option value="">— none —</option>`;
+  for (const t of approved) {
+    html += `<option value="${t.name}" ${t.name === selected ? "selected" : ""}>${t.name}</option>`;
+  }
+  return html;
 }
 
 function showError(msg) {
@@ -78,6 +90,38 @@ function renderCampaignTable(items) {
     </table>`;
 }
 
+function initials(name) {
+  return (name || "?").trim().charAt(0).toUpperCase();
+}
+
+function formatChatTime(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+function chatRow(code, chat) {
+  const inner = `
+    <div class="avatar">${initials(chat.name)}</div>
+    <div class="chat-row-main">
+      <div class="chat-row-top">
+        <span class="chat-row-name">${chat.name}</span>
+        <span class="chat-row-time">${formatChatTime(chat.lastMessageAt)}</span>
+      </div>
+      <div class="chat-row-bottom">
+        <span class="chat-row-preview">${chat.preview || "No messages yet"}</span>
+        ${chat.unread > 0 ? `<span class="unread-badge">${chat.unread}</span>` : ""}
+      </div>
+    </div>`;
+  return chat.leadId
+    ? `<a class="chat-row" href="/admin/chat?company=${code}&leadId=${chat.leadId}" target="_blank">${inner}</a>`
+    : `<div class="chat-row chat-row-nolead">${inner}</div>`;
+}
+
 function renderCompanyPanel(code, data) {
   if (!data.configured) {
     return `
@@ -104,8 +148,64 @@ function renderCompanyPanel(code, data) {
       </div>
       <h2 class="campaigns-heading">Campaigns</h2>
       ${renderCampaignTable(data.campaigns.items)}
+      <h2 class="campaigns-heading">Recent chats</h2>
+      <div class="chat-list" id="recentChats-${code}"><p class="hint">Loading…</p></div>
     </div>`;
 }
+
+async function loadRecentChats(code) {
+  const container = el(`recentChats-${code}`);
+  if (!container) return;
+  try {
+    const { chats } = await api(`/admin/api/${code}/recent-chats?limit=8`);
+    container.innerHTML = chats.length
+      ? chats.map((c) => chatRow(code, c)).join("")
+      : `<p class="hint">No chats yet for this company.</p>`;
+  } catch (e) {
+    container.innerHTML = `<p class="hint">Couldn't load recent chats${e.message ? `: ${e.message}` : ""}.</p>`;
+  }
+}
+
+function populateNewChatCompanies(companies) {
+  const configured = Object.keys(companies).filter((code) => companies[code].configured);
+  el("newChatCompany").innerHTML = configured.map((code) => `<option value="${code}">${code}</option>`).join("");
+  if (configured.length) loadNewChatTemplates(configured[0]);
+}
+
+async function loadNewChatTemplates(code) {
+  const select = el("newChatTemplate");
+  select.innerHTML = `<option value="">Loading…</option>`;
+  try {
+    const data = await api(`/admin/api/${code}/state`);
+    select.innerHTML = templateOptions(data.templates, "");
+  } catch (e) {
+    select.innerHTML = `<option value="">— couldn't load —</option>`;
+  }
+}
+
+el("newChatCompany").addEventListener("change", (e) => loadNewChatTemplates(e.target.value));
+
+el("newChatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = el("newChatCompany").value;
+  const phone = el("newChatPhone").value.trim();
+  const template = el("newChatTemplate").value;
+  if (!code || !phone || !template) return;
+  const status = el("newChatStatus");
+  status.textContent = "Sending…";
+  status.className = "save-status";
+  try {
+    await api(`/admin/api/${code}/send-new`, {
+      method: "POST",
+      body: JSON.stringify({ phone, template, variables: { 1: el("newChatVariable").value || "there" } }),
+    });
+    status.textContent = "Sent.";
+    status.className = "save-status ok";
+  } catch (e) {
+    status.textContent = e.message;
+    status.className = "save-status error";
+  }
+});
 
 async function load() {
   showError("");
@@ -117,7 +217,11 @@ async function load() {
     el("companyPanels").innerHTML = Object.entries(data.companies)
       .map(([code, d]) => renderCompanyPanel(code, d))
       .join("");
+    populateNewChatCompanies(data.companies);
     el("content").hidden = false;
+    Object.entries(data.companies)
+      .filter(([, d]) => d.configured)
+      .forEach(([code]) => loadRecentChats(code));
   } catch (e) {
     if (e.message !== "Admin key rejected") showError(e.message);
   } finally {
