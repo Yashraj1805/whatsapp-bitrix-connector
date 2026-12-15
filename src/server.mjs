@@ -5,15 +5,18 @@ import { fileURLToPath } from "node:url";
 import { whatsAppConfig } from "./whatsapp.mjs";
 import { bitrixConfig } from "./bitrix.mjs";
 import { verifyWebhookSignature } from "./verify.mjs";
-import { handleMessageReceived, handleMessageSent, handleLeadStageChange, handleLeadCreated } from "./handlers.mjs";
+import { syncMessageHistory, handleLeadStageChange, handleLeadCreated } from "./handlers.mjs";
 import { handleAdminApi } from "./admin-api.mjs";
 import { runNurture } from "./nurture.mjs";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 const STATIC_FILES = {
-  "/admin": { file: "admin/index.html", type: "text/html; charset=utf-8" },
-  "/admin/": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
+  "/admin/": { file: "admin/dashboard.html", type: "text/html; charset=utf-8" },
   "/admin/index.html": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin/templates": { file: "admin/index.html", type: "text/html; charset=utf-8" },
+  "/admin/composer.js": { file: "admin/composer.js", type: "text/javascript; charset=utf-8" },
+  "/admin/template-format.mjs": { file: "admin/template-format.mjs", type: "text/javascript; charset=utf-8" },
   "/admin/app.js": { file: "admin/app.js", type: "text/javascript; charset=utf-8" },
   "/admin/nav.js": { file: "admin/nav.js", type: "text/javascript; charset=utf-8" },
   "/admin/style.css": { file: "admin/style.css", type: "text/css; charset=utf-8" },
@@ -83,8 +86,9 @@ async function handleWebhook(req, res, company) {
   }
 
   try {
-    if (evt.event === "message.received") await handleMessageReceived(waCfg, bxCfg, evt);
-    else if (evt.event === "session_message.sent" || evt.event === "template_message.sent") await handleMessageSent(waCfg, bxCfg, evt);
+    if (["message.received", "session_message.sent", "template_message.sent"].includes(evt.event)) {
+      await syncMessageHistory(waCfg, bxCfg, evt);
+    }
     // Every other subscribed event is accepted but not acted on.
   } catch (err) {
     console.error("whatsapp-bitrix webhook", evt.event, err);
@@ -106,30 +110,7 @@ function readBody(req) {
   });
 }
 
-/** Bitrix outbound webhooks post `application/x-www-form-urlencoded` with bracket-nested keys like `data[FIELDS][ID]` and `auth[application_token]` — turn that into a plain nested object. */
-function parseBracketedForm(raw) {
-  const out = {};
-  for (const [key, value] of new URLSearchParams(raw)) {
-    const parts = key.split(/\]?\[|\]/).filter(Boolean);
-    let node = out;
-    parts.forEach((part, i) => {
-      if (i === parts.length - 1) node[part] = value;
-      else node = node[part] ??= {};
-    });
-  }
-  return out;
-}
-
-/**
- * POST /webhooks/bitrix-stage/:company — Bitrix's own outbound webhooks,
- * registered separately in Bitrix (Applications → Webhooks → Outbound
- * webhook): one for ONCRMLEADUPDATE, one for ONCRMLEADADD, both pointing at
- * this same URL. Bitrix issues a distinct `application_token` per outbound
- * webhook binding even on the same portal, so each event's token is
- * checked against its own config value (BITRIX_OUTBOUND_TOKEN_* for
- * ONCRMLEADUPDATE, BITRIX_LEADADD_TOKEN_* for ONCRMLEADADD) — this endpoint
- * has no HMAC signature, so that token is the only check.
- */
+/** Handles Bitrix lead-add and stage-update events for the configured automation. */
 async function handleBitrixStageWebhook(req, res, company) {
   const code = company.toUpperCase();
   const waCfg = whatsAppConfig(code);
@@ -141,8 +122,9 @@ async function handleBitrixStageWebhook(req, res, company) {
   }
 
   const raw = await readBody(req);
-  const body = parseBracketedForm(raw);
-  const token = body.auth?.application_token;
+  const body = new URLSearchParams(raw);
+  const token = body.get("auth[application_token]");
+  const event = body.get("event");
   const validTokens = [bxCfg.outboundToken, bxCfg.leadAddToken].filter(Boolean);
   if (!validTokens.includes(token)) {
     res.writeHead(401, { "Content-Type": "application/json" });
@@ -150,15 +132,15 @@ async function handleBitrixStageWebhook(req, res, company) {
     return;
   }
 
-  const leadId = body.data?.FIELDS?.ID;
+  const leadId = body.get("data[FIELDS][ID]");
   try {
-    if (body.event === "ONCRMLEADUPDATE" && leadId && token === bxCfg.outboundToken) {
+    if (event === "ONCRMLEADUPDATE" && /^\d+$/.test(leadId ?? "") && token === bxCfg.outboundToken) {
       await handleLeadStageChange(waCfg, bxCfg, leadId);
-    } else if (body.event === "ONCRMLEADADD" && leadId && token === bxCfg.leadAddToken) {
+    } else if (event === "ONCRMLEADADD" && /^\d+$/.test(leadId ?? "") && token === bxCfg.leadAddToken) {
       await handleLeadCreated(waCfg, bxCfg, leadId);
     }
   } catch (err) {
-    console.error("bitrix-stage webhook", body.event, err);
+    console.error("bitrix-stage webhook", event, err);
     res.writeHead(500, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Processing failed" }));
     return;
@@ -181,7 +163,11 @@ const server = createServer((req, res) => {
     if (handled) return;
 
     if (urlPath.startsWith("/admin/api/")) {
-      handleAdminApi(req, res, urlPath).catch((err) => {
+      handleAdminApi(req, res, urlPath).then((handled) => {
+        if (handled) return;
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Not found" }));
+      }).catch((err) => {
         console.error("unhandled admin-api error", err);
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Internal error" }));
@@ -219,9 +205,8 @@ function routeWebhooks(req, res) {
 }
 
 server.listen(PORT, () => {
-  console.log(`whatsapp-bitrix-connector listening on :${PORT}`);
+  console.log(`whatsapp-bitrix-connector listening on :${server.address().port}`);
 });
-
 /**
  * Automatic nudge/final sending — same pass scripts/nurture.mjs runs by
  * hand, now run on a timer per company so it needs no manual trigger.
@@ -231,7 +216,8 @@ server.listen(PORT, () => {
  * rather than overlapping it.
  */
 const NURTURE_AUTOMATION_ENABLED = process.env.NURTURE_AUTOMATION_ENABLED !== "false";
-const NURTURE_INTERVAL_MINUTES = Number(process.env.NURTURE_INTERVAL_MINUTES || 20);
+const configuredInterval = Number(process.env.NURTURE_INTERVAL_MINUTES || 20);
+const NURTURE_INTERVAL_MINUTES = Number.isFinite(configuredInterval) && configuredInterval > 0 ? configuredInterval : 20;
 
 if (NURTURE_AUTOMATION_ENABLED) {
   const running = new Set();

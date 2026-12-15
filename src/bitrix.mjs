@@ -5,6 +5,7 @@
  */
 
 import { readConfigOverrides } from "./config-store.mjs";
+import { normalizePhone } from "./phone.mjs";
 
 /** "NEW:acr_lead_followup,IN_PROCESS:acr_lead_warm,..." -> { NEW: "acr_lead_followup", ... } */
 function parseStageTemplates(raw) {
@@ -59,14 +60,12 @@ export function bitrixConfig(companyCode) {
   return {
     code,
     webhookUrl: webhookUrl.replace(/\/?$/, "/"),
-    welcomeTemplate: overrides.welcomeTemplate ?? (process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null),
-    leadSourceId: process.env[`BITRIX_LEAD_SOURCE_${code}`] || null,
+    welcomeTemplate: Object.hasOwn(overrides, "welcomeTemplate")
+      ? overrides.welcomeTemplate
+      : process.env[`BITRIX_WELCOME_TEMPLATE_${code}`] || null,
     stageTemplates: overrides.stageTemplates ?? parseStageTemplates(process.env[`BITRIX_STAGE_TEMPLATES_${code}`]),
     stageNurture: overrides.stageNurture ?? parseStageNurture(process.env[`BITRIX_STAGE_NURTURE_${code}`]),
     outboundToken: overrides.outboundToken || process.env[`BITRIX_OUTBOUND_TOKEN_${code}`] || null,
-    // Separate token: Bitrix issues a distinct application_token per outbound
-    // webhook binding, even for a second event on the same portal, so the
-    // ONCRMLEADADD binding needs its own token here, not outboundToken.
     leadAddToken: overrides.leadAddToken || process.env[`BITRIX_LEADADD_TOKEN_${code}`] || null,
   };
 }
@@ -99,24 +98,21 @@ async function call(cfg, method, params, retries = 4) {
   throw new BitrixApiError(`${method}: exhausted retries`);
 }
 
-/**
- * Finds an existing Lead for this phone via Bitrix's own duplicate index —
- * more reliable than filtering the multi-value PHONE field directly.
- */
-export async function findLeadIdByPhone(cfg, phone) {
+/** Finds the newest in-progress lead among Bitrix's phone duplicate matches. */
+export async function findLeadIdByPhone(cfg, rawPhone) {
+  const phone = normalizePhone(rawPhone);
+  if (!phone) return null;
   const result = await call(cfg, "crm.duplicate.findbycomm", { type: "PHONE", values: [phone], entity_type: "LEAD" });
-  return result?.LEAD?.[0] ?? null;
-}
+  const ids = result?.LEAD ?? [];
+  if (ids.length === 0) return null;
 
-export async function createLead(cfg, { name, phone }) {
-  const fields = {
-    TITLE: name ? `WhatsApp: ${name}` : `WhatsApp: ${phone}`,
-    NAME: name || undefined,
-    PHONE: [{ VALUE: phone, VALUE_TYPE: "MOBILE" }],
-  };
-  if (cfg.leadSourceId) fields.SOURCE_ID = cfg.leadSourceId;
-  const id = await call(cfg, "crm.lead.add", { fields });
-  return String(id);
+  const leads = await call(cfg, "crm.lead.list", {
+    filter: { "@ID": ids, "=STATUS_SEMANTIC_ID": "P" },
+    order: { ID: "DESC" },
+    select: ["ID", "STATUS_SEMANTIC_ID"],
+  });
+  const candidateIds = new Set(ids.map(String));
+  return leads?.find((lead) => lead.STATUS_SEMANTIC_ID === "P" && candidateIds.has(String(lead.ID)))?.ID ?? null;
 }
 
 /**
@@ -205,7 +201,7 @@ export async function getLeadForStageCheck(cfg, leadId) {
   const lead = await call(cfg, "crm.lead.get", { id: leadId });
   if (!lead) return null;
   const phone = lead.PHONE?.[0]?.VALUE ?? null;
-  return { statusId: lead.STATUS_ID, lastNurturedStage: lead[NURTURE_STAGE_FIELD] || null, phone, name: lead.NAME || null };
+  return { statusId: lead.STATUS_ID, semanticId: lead.STATUS_SEMANTIC_ID, movedAt: lead.MOVED_TIME ?? null, lastNurturedStage: lead[NURTURE_STAGE_FIELD] || null, phone, name: lead.NAME || null };
 }
 
 export async function markStageNurtured(cfg, leadId, statusId) {
@@ -241,21 +237,13 @@ export async function getLeadFieldDefs(cfg) {
   return call(cfg, "crm.lead.fields", {});
 }
 
-/**
- * Internal bookkeeping field — whether the welcome/entry template has
- * already gone out for this lead. Every lead this connector creates from a
- * WhatsApp message also fires Bitrix's own ONCRMLEADADD outbound webhook
- * back at us, so without this flag a WhatsApp-sourced lead would get the
- * entry template twice: once from the message-received flow, once from the
- * lead-created flow reacting to the lead it just created.
- */
 const WELCOME_SENT_FIELD = "UF_CRM_WA_WELCOMED";
 
 export async function getLeadForWelcomeCheck(cfg, leadId) {
   const lead = await call(cfg, "crm.lead.get", { id: leadId });
   if (!lead) return null;
   const phone = lead.PHONE?.[0]?.VALUE ?? null;
-  return { welcomed: lead[WELCOME_SENT_FIELD] === "Y", phone, name: lead.NAME || null };
+  return { welcomed: ["Y", "1", 1, true].includes(lead[WELCOME_SENT_FIELD]), phone, name: lead.NAME || null };
 }
 
 export async function markWelcomeSent(cfg, leadId) {

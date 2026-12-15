@@ -1,41 +1,42 @@
-import { sendTemplate, listConversations, listConversationMessages, formatTranscript } from "./whatsapp.mjs";
+import { getTemplates, findAutomationTemplate, sendAutomatedTemplate, listConversations, listConversationMessages, formatTranscript } from "./whatsapp.mjs";
 import {
   findLeadIdByPhone,
-  createLead,
   upsertChatComment,
   upsertChatLinkComment,
   getLeadForStageCheck,
-  markStageNurtured,
   getLeadForWelcomeCheck,
+  markStageNurtured,
   markWelcomeSent,
 } from "./bitrix.mjs";
 import { normalizePhone } from "./phone.mjs";
 
-async function findOrCreateLead(bxCfg, phone, name) {
-  const existing = await findLeadIdByPhone(bxCfg, phone);
-  if (existing) return { leadId: existing, created: false };
-  const leadId = await createLead(bxCfg, { name, phone });
-  return { leadId, created: true };
+const phoneLocks = new Map();
+
+export async function withPhoneLock(code, phone, fn) {
+  const key = `${code.toUpperCase()}:${normalizePhone(phone)}`;
+  const next = (phoneLocks.get(key) ?? Promise.resolve()).then(fn, fn);
+  phoneLocks.set(key, next);
+  try {
+    return await next;
+  } finally {
+    if (phoneLocks.get(key) === next) phoneLocks.delete(key);
+  }
 }
 
-/**
- * Confirmed live: a contact's first few messages can arrive as several
- * concurrent webhook deliveries (real rapid-fire messages, or the
- * platform's own retries). Without this, each one's findOrCreateLead can
- * independently see "no lead yet" before any of the others have finished
- * creating one, so a real customer got the welcome template 3 times and
- * the lead got 2 competing chat comments. Serializing everything for a
- * given phone — not just the lead lookup — fixes both: later deliveries
- * for the same phone simply wait their turn.
- */
-const phoneLocks = new Map();
-export function withPhoneLock(phone, fn) {
-  const next = (phoneLocks.get(phone) ?? Promise.resolve()).then(fn, fn);
-  phoneLocks.set(phone, next);
-  next.finally(() => {
-    if (phoneLocks.get(phone) === next) phoneLocks.delete(phone);
-  });
-  return next;
+const pendingMarkers = new Map();
+
+async function flushMarker(key) {
+  const write = pendingMarkers.get(key);
+  if (!write) return;
+  await write();
+  pendingMarkers.delete(key);
+}
+
+async function sendAndMark(key, waCfg, phone, templateName, name, write) {
+  const template = findAutomationTemplate(await getTemplates(waCfg), templateName);
+  await sendAutomatedTemplate(waCfg, { phone, template, name });
+  pendingMarkers.set(key, write);
+  await flushMarker(key);
 }
 
 /**
@@ -66,9 +67,10 @@ function chatUrlFor(bxCfg, leadId) {
 }
 
 async function refreshChatComment(waCfg, bxCfg, leadId, phone, conversationId) {
-  let id = conversationId ?? (await listConversations(waCfg, { phone }))[0]?.id;
-  if (!id) return; // nothing to fetch without a conversation
+  let id = conversationId;
   try {
+    id ??= (await listConversations(waCfg, { phone }))[0]?.id;
+    if (!id) return;
     let messages;
     try {
       messages = await fetchMessagesWithRetry(waCfg, id);
@@ -89,105 +91,48 @@ async function refreshChatComment(waCfg, bxCfg, leadId, phone, conversationId) {
   }
 }
 
-/**
- * A brand-new WhatsApp message came in: find or create the Bitrix lead for
- * this phone, send the welcome template only when the lead is brand new,
- * then overwrite the lead's chat field with the full conversation so far.
- */
-export async function handleMessageReceived(waCfg, bxCfg, evt) {
-  const contact = evt.data.contact;
-  const phone = normalizePhone(contact?.phone);
+/** WhatsApp owns lead creation. A message can arrive before its lead exists. */
+export async function syncMessageHistory(waCfg, bxCfg, evt) {
+  const phone = normalizePhone(evt.data?.contact?.phone ?? evt.data?.to);
   if (!phone) return;
 
-  await withPhoneLock(phone, async () => {
-    const { leadId, created } = await findOrCreateLead(bxCfg, phone, contact?.name ?? null);
-    if (created) {
-      if (bxCfg.welcomeTemplate) {
-        // acr_new_entry's body has a {{1}} for the customer's name — without
-        // this, the platform was sending the literal placeholder unfilled.
-        await sendTemplate(waCfg, { to: phone, template: bxCfg.welcomeTemplate, variables: { 1: contact?.name || "there" } });
-        // Marked here, inside the same phone lock that created the lead, so
-        // the ONCRMLEADADD webhook Bitrix fires for this same lead (handled
-        // by handleLeadCreated, under its own lock) sees it already sent.
-        await markWelcomeSent(bxCfg, leadId);
-      } else {
-        console.warn(`lead ${leadId} created with no welcome template configured for this company`);
-      }
-    }
-
-    await refreshChatComment(waCfg, bxCfg, leadId, phone, evt.data.conversation_id);
+  await withPhoneLock(bxCfg.code, phone, async () => {
+    const leadId = await findLeadIdByPhone(bxCfg, phone);
+    if (leadId) await refreshChatComment(waCfg, bxCfg, leadId, phone, evt.data?.conversation_id);
   });
 }
 
-/**
- * An outbound message was sent (platform's own chatbot/operator, or a
- * template send) — refresh the chat field only, for every outbound send
- * regardless of who/what sent it.
- */
-export async function handleMessageSent(waCfg, bxCfg, evt) {
-  const phone = normalizePhone(evt.data.contact?.phone ?? evt.data.to);
-  if (!phone) return;
-
-  await withPhoneLock(phone, async () => {
-    const { leadId } = await findOrCreateLead(bxCfg, phone, evt.data.contact?.name ?? null);
-    await refreshChatComment(waCfg, bxCfg, leadId, phone, evt.data.conversation_id);
-  });
-}
-
-/**
- * A Bitrix lead was created — by ANY means, not just a WhatsApp message
- * (a CRE typing one in manually, a web form, an import). Sends the same
- * entry/welcome template the WhatsApp-message flow sends, so every new lead
- * gets the WhatsApp conversation started regardless of where it came from.
- *
- * Every lead this connector itself creates (from handleMessageReceived)
- * also fires this same ONCRMLEADADD event right back at us — the
- * UF_CRM_WA_WELCOMED check (re-read inside the phone lock, after the
- * initial lookup used only to learn the phone) is what stops that from
- * being a second, duplicate send.
- */
+/** The Bitrix lead-add event catches up a conversation that arrived before the lead. */
 export async function handleLeadCreated(waCfg, bxCfg, leadId) {
-  if (!bxCfg.welcomeTemplate) return;
   const initial = await getLeadForWelcomeCheck(bxCfg, leadId);
-  if (!initial) return; // gone already
+  const phone = normalizePhone(initial?.phone);
+  if (!phone) return;
 
-  const phone = normalizePhone(initial.phone);
-  if (!phone) {
-    console.warn(`lead ${leadId} created with no usable phone — skipping entry template`);
-    return;
-  }
-
-  await withPhoneLock(phone, async () => {
+  await withPhoneLock(bxCfg.code, phone, async () => {
+    const key = `${bxCfg.code}:${leadId}:welcome`;
+    await flushMarker(key);
     const lead = await getLeadForWelcomeCheck(bxCfg, leadId);
-    if (!lead || lead.welcomed) return;
-
-    await sendTemplate(waCfg, { to: phone, template: bxCfg.welcomeTemplate, variables: { 1: lead.name || "there" } });
-    await markWelcomeSent(bxCfg, leadId);
+    if (!lead || normalizePhone(lead.phone) !== phone) return;
+    if (bxCfg.welcomeTemplate && !lead.welcomed) {
+      await sendAndMark(key, waCfg, phone, bxCfg.welcomeTemplate, lead.name, () => markWelcomeSent(bxCfg, leadId));
+    }
+    await refreshChatComment(waCfg, bxCfg, leadId, phone);
   });
 }
 
-/**
- * A Bitrix lead was updated — act only if its pipeline STATUS_ID is both
- * one we have a template mapped for and different from the stage we last
- * sent a template for (tracked on the lead itself, since this connector
- * keeps no database of its own). Every other update (a remark edited, a
- * field filled in) is a no-op. Note this also fires from our own
- * markStageNurtured() write below — that's expected and self-limiting: the
- * next delivery sees lastNurturedStage already equal to statusId and stops.
- */
 export async function handleLeadStageChange(waCfg, bxCfg, leadId) {
-  const lead = await getLeadForStageCheck(bxCfg, leadId);
-  if (!lead) return; // deleted or converted since the event fired — nothing to do
-  const { statusId, lastNurturedStage, phone: rawPhone, name } = lead;
-  const template = bxCfg.stageTemplates[statusId];
-  if (!template || statusId === lastNurturedStage) return;
-
-  const phone = normalizePhone(rawPhone);
-  if (!phone) {
-    console.warn(`lead ${leadId} moved to stage ${statusId} but has no usable phone — skipping template`);
-    return;
-  }
-
-  await sendTemplate(waCfg, { to: phone, template, variables: { 1: name || "there" } });
-  await markStageNurtured(bxCfg, leadId, statusId);
+  if (!Object.keys(bxCfg.stageTemplates).length) return;
+  const initial = await getLeadForStageCheck(bxCfg, leadId);
+  const phone = normalizePhone(initial?.phone);
+  if (!phone) return;
+  await withPhoneLock(bxCfg.code, phone, async () => {
+    const key = `${bxCfg.code}:${leadId}:stage`;
+    await flushMarker(key);
+    const lead = await getLeadForStageCheck(bxCfg, leadId);
+    if (!lead || normalizePhone(lead.phone) !== phone) return;
+    const { statusId, lastNurturedStage, name } = lead;
+    const template = bxCfg.stageTemplates[statusId];
+    if (!template || statusId === lastNurturedStage) return;
+    await sendAndMark(key, waCfg, phone, template, name, () => markStageNurtured(bxCfg, leadId, statusId));
+  });
 }

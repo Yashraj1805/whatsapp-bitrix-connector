@@ -13,7 +13,7 @@ const CODE = (args.find((a) => a.startsWith("--company="))?.split("=")[1] || "")
 const SEND = args.includes("--send");
 const LIMIT = Number(args.find((a) => a.startsWith("--limit="))?.split("=")[1] ?? Infinity);
 // Restrict to one contact while testing — e.g. --phone=+916387805151.
-const PHONE_FILTER = args.find((a) => a.startsWith("--phone="))?.split("=")[1]?.replace(/^\+/, "") || null;
+const PHONE_FILTER = args.find((a) => a.startsWith("--phone="))?.split("=")[1] || null;
 
 if (!["GT", "HH", "ACR"].includes(CODE)) {
   console.error("Pass --company=GT|HH|ACR");

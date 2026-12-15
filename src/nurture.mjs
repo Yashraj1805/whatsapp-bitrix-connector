@@ -1,167 +1,123 @@
-// Time-based WhatsApp follow-up, scoped to the lead's current Bitrix stage:
-// each STATUS_ID in BITRIX_STAGE_NURTURE_<CODE> has its own nudge/final
-// template and timing. A conversation only gets nudged/finaled for stage S
-// while the lead's STATUS_ID in Bitrix is still S right now — if it moved
-// to a different stage (or back to one with no sequence configured) since
-// our last outbound message, this leaves it alone. Within a stage, it never
-// touches a conversation where the customer has the last word — only ever
-// nudges/finals one we're waiting on.
-//
-// Shared by scripts/nurture.mjs (manual CLI run) and server.mjs (automatic
-// scheduled run) so both go through the exact same logic.
-
-import { whatsAppConfig, listConversations, listConversationMessages, sendTemplate, listTemplates } from "./whatsapp.mjs";
+import {
+  whatsAppConfig, listConversations, listConversationMessages, getTemplates,
+  findAutomationTemplate, sendAutomatedTemplate,
+} from "./whatsapp.mjs";
 import { bitrixConfig, findLeadIdByPhone, getLeadForStageCheck } from "./bitrix.mjs";
 import { withPhoneLock } from "./handlers.mjs";
+import { normalizePhone } from "./phone.mjs";
+import { splitTemplateText } from "../public/admin/template-format.mjs";
 
-async function fetchAllTemplateBodies(waCfg) {
-  const templates = await listTemplates(waCfg);
-  return new Map(templates.map((t) => [t.name, t.body_text]));
+const hour = 3_600_000;
+const recentSends = new Map();
+
+function matchesTemplate(message, template) {
+  if (!template || message.status === "failed") return false;
+  const name = message.template_name ?? message.template?.name ?? message.template;
+  if (typeof name === "string") return name === template.name;
+  if (message.type !== "template" || !template.bodyText?.trim()) return false;
+  const parts = splitTemplateText(template.bodyText.trim().replace(/\s+/g, " "));
+  const pattern = parts.map((part) => part.key ? ".+?" : part.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("");
+  return new RegExp("^" + pattern + "$").test((message.body ?? message.text ?? "").trim().replace(/\s+/g, " "));
 }
 
-/** The longest non-variable chunk of a template body — stable regardless of what {{1}} etc. get filled with. */
-function stableSubstring(bodyText) {
-  const parts = (bodyText || "")
-    .split(/\{\{\d+\}\}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return parts.sort((a, b) => b.length - a.length)[0] ?? (bodyText || "").trim();
+const timeOf = (message) => new Date(message.created_at ?? message.timestamp).getTime();
+
+function followUp(messages, sequence, cutoff, enteredAt) {
+  const [latest] = messages;
+  if (latest?.direction !== "out" || latest.status === "failed") return null;
+  const now = Date.now();
+  const latestAge = (now - timeOf(latest)) / hour;
+  if (!Number.isFinite(latestAge) || latestAge < 0 || latestAge > cutoff) return null;
+
+  let nudgeAt = null;
+  for (const message of messages) {
+    if (message.direction !== "out" || timeOf(message) < enteredAt) break;
+    if (matchesTemplate(message, sequence.final)) return null;
+    if (nudgeAt === null && matchesTemplate(message, sequence.nudge)) nudgeAt = timeOf(message);
+  }
+  if (sequence.nudge && nudgeAt === null) {
+    return latestAge >= sequence.nudgeHours ? { template: sequence.nudge, kind: "nudged" } : null;
+  }
+  const finalAge = (now - Math.max(nudgeAt ?? timeOf(latest), enteredAt)) / hour;
+  return sequence.final && finalAge >= sequence.finalHours ? { template: sequence.final, kind: "finaled" } : null;
 }
 
-function wasSent(messageBody, templateBodyText) {
-  if (!templateBodyText) return false;
-  const sub = stableSubstring(templateBodyText);
-  return sub.length > 0 && (messageBody || "").includes(sub);
-}
-
-/**
- * Runs one nurture pass for a company. `send: false` makes it a dry run
- * (logs what it would do, sends nothing). Returns a summary; never throws
- * for per-conversation problems — those are counted in `errors` instead, so
- * one bad lead can't abort the whole pass.
- */
 export async function runNurture(code, { send = true, phoneFilter = null, limit = Infinity, log = console.log } = {}) {
+  code = code.toUpperCase();
   const waCfg = whatsAppConfig(code);
   const bxCfg = bitrixConfig(code);
-  if (!waCfg || !bxCfg) throw new Error(`Company ${code} isn't configured (WhatsApp/Bitrix env vars missing)`);
+  if (!waCfg || !bxCfg) throw new Error("Company " + code + " is missing WhatsApp or Bitrix credentials.");
+  const configuredStages = Object.keys(bxCfg.stageNurture);
+  const summary = { code, configuredStages, nudged: 0, finaled: 0, skipped: 0, errors: 0 };
+  if (!configuredStages.length) return { ...summary, skippedReason: "No sequences configured" };
+  const cutoff = Number(process.env["NURTURE_STALE_CUTOFF_HOURS_" + code] ?? 168);
+  if (!Number.isFinite(cutoff) || cutoff <= 0) throw new Error("Set a positive stale cutoff for " + code);
 
-  const stageNurture = bxCfg.stageNurture;
-  const configuredStages = Object.keys(stageNurture);
-  if (configuredStages.length === 0) {
-    return { code, configuredStages, nudged: 0, finaled: 0, skipped: 0, errors: 0, skippedReason: "nothing configured" };
-  }
-
-  // Confirmed necessary against real data: without this, a first run nudges
-  // every long-dead conversation in the account's whole history (some
-  // untouched for 70+ days), not just recently-gone-quiet leads. Anything
-  // older than this is treated as a dead lead, not a nurture candidate.
-  const staleCutoffHours = Number(process.env[`NURTURE_STALE_CUTOFF_HOURS_${code}`] ?? 168);
-
-  const templateBodies = await fetchAllTemplateBodies(waCfg);
-  for (const [statusId, cfg] of Object.entries(stageNurture)) {
-    for (const name of [cfg.nudgeTemplate, cfg.finalTemplate]) {
-      if (name && !templateBodies.has(name)) throw new Error(`Template "${name}" (stage ${statusId}) not found on the platform`);
+  const templates = await getTemplates(waCfg);
+  const stages = new Map();
+  for (const [status, sequence] of Object.entries(bxCfg.stageNurture)) {
+    const nudge = findAutomationTemplate(templates, sequence.nudgeTemplate);
+    const final = findAutomationTemplate(templates, sequence.finalTemplate);
+    if ((sequence.nudgeTemplate && !nudge) || (sequence.finalTemplate && !final)) {
+      summary.errors++;
+      console.error("Skipping stage " + status + ". Its templates are unavailable or need manual variables.");
+      continue;
     }
+    stages.set(status, { ...sequence, nudge, final });
   }
-
-  log(
-    `Nurture run for ${code}: stages=[${configuredStages.join(", ")}], ignoring anything stale beyond ${staleCutoffHours}h. ${
-      send ? "SENDING real messages." : "DRY RUN — nothing actually sent."
-    }`
-  );
+  for (const [key, recent] of recentSends) {
+    if (recent.until <= Date.now()) recentSends.delete(key);
+  }
 
   let conversations = await listConversations(waCfg, { all: true });
-  if (phoneFilter) conversations = conversations.filter((c) => (c.phone ?? "").replace(/^\+/, "") === phoneFilter);
+  if (phoneFilter) {
+    const target = normalizePhone(phoneFilter);
+    if (!target) throw new Error("Enter a valid phone filter.");
+    conversations = conversations.filter((conversation) => normalizePhone(conversation.phone) === target);
+  }
   conversations = conversations.slice(0, limit);
-  log(`Scanning ${conversations.length} conversation(s)${phoneFilter ? ` matching --phone=${phoneFilter}` : ""}...`);
+  log("Checking " + conversations.length + " conversations for " + code + (send ? "." : " (dry run)."));
 
-  let nudged = 0;
-  let finaled = 0;
-  let skipped = 0;
-  let errors = 0;
-
-  for (const convo of conversations) {
-    const phone = convo.phone;
-    const who = convo.contact_name ?? phone ?? convo.id;
+  for (const conversation of conversations) {
+    const phone = normalizePhone(conversation.phone);
     if (!phone) {
-      skipped++;
+      summary.skipped++;
       continue;
     }
     try {
-      const leadId = await findLeadIdByPhone(bxCfg, phone);
-      if (!leadId) {
-        skipped++; // no Bitrix lead for this contact — nothing to scope the sequence to
-        continue;
-      }
-      const lead = await getLeadForStageCheck(bxCfg, leadId);
-      if (!lead) {
-        skipped++; // lead deleted/converted since
-        continue;
-      }
-      const stageCfg = stageNurture[lead.statusId];
-      if (!stageCfg) {
-        skipped++; // lead's current stage has no sequence configured (or not approved yet)
-        continue;
-      }
-      const { nudgeTemplate, nudgeHours, finalTemplate, finalHours } = stageCfg;
+      const outcome = await withPhoneLock(code, phone, async () => {
+        const leadId = await findLeadIdByPhone(bxCfg, phone);
+        if (!leadId) return "skipped";
+        const lead = await getLeadForStageCheck(bxCfg, leadId);
+        const sequence = stages.get(lead?.statusId);
+        if (!sequence || lead.semanticId !== "P") return "skipped";
 
-      const messages = await listConversationMessages(waCfg, convo.id);
-      const last = messages[0]; // newest-first, confirmed against real data
-      if (!last || last.direction !== "out") {
-        skipped++; // customer has the last word, or no history — nothing to chase
-        continue;
-      }
-      const ageHours = (Date.now() - new Date(last.created_at ?? last.timestamp).getTime()) / 3_600_000;
+        const messages = await listConversationMessages(waCfg, conversation.id);
+        const enteredAt = Date.parse(lead.movedAt) || 0;
+        const action = followUp(messages, sequence, cutoff, enteredAt);
+        if (!action) return "skipped";
 
-      if (ageHours > staleCutoffHours) {
-        skipped++; // dead lead, not a nurture candidate — don't resurrect it
-        continue;
-      }
-
-      if (finalTemplate && wasSent(last.body, templateBodies.get(finalTemplate))) {
-        skipped++; // sequence already exhausted for this stage
-        continue;
-      }
-
-      const normalizedPhone = normalizeDigits(phone);
-
-      if (nudgeTemplate && wasSent(last.body, templateBodies.get(nudgeTemplate))) {
-        if (finalTemplate && ageHours >= finalHours) {
-          log(`${who}: [${lead.statusId}] nudged ${ageHours.toFixed(1)}h ago, still no reply -> FINAL`);
-          if (send) {
-            await withPhoneLock(normalizedPhone, () =>
-              sendTemplate(waCfg, { to: phone, template: finalTemplate, variables: { 1: lead.name || "there" } })
-            );
-          }
-          finaled++;
-        } else {
-          skipped++;
-        }
-        continue;
-      }
-
-      if (nudgeTemplate && ageHours >= nudgeHours) {
-        log(`${who}: [${lead.statusId}] last outbound ${ageHours.toFixed(1)}h ago, no reply -> NUDGE`);
+        const [latest] = messages;
+        const key = JSON.stringify([code, conversation.id]);
+        const anchor = JSON.stringify([leadId, lead.statusId, enteredAt, latest.id, timeOf(latest), latest.body, action.template.name]);
+        if (recentSends.get(key)?.anchor === anchor) return "skipped";
         if (send) {
-          await withPhoneLock(normalizedPhone, () =>
-            sendTemplate(waCfg, { to: phone, template: nudgeTemplate, variables: { 1: lead.name || "there" } })
-          );
+          const current = await getLeadForStageCheck(bxCfg, leadId);
+          if (current?.semanticId !== "P" || current.statusId !== lead.statusId || current.movedAt !== lead.movedAt) return "skipped";
+          await sendAutomatedTemplate(waCfg, { phone, template: action.template, name: current.name });
+          recentSends.set(key, { anchor, until: Date.now() + cutoff * hour });
         }
-        nudged++;
-      } else {
-        skipped++;
-      }
-    } catch (e) {
-      errors++;
-      console.error(`  error on ${who}:`, e.message);
+        return action.kind;
+      });
+      summary[outcome]++;
+    } catch (error) {
+      summary.errors++;
+      console.error("Follow-up failed for conversation " + conversation.id, error.message);
     }
-    await new Promise((r) => setTimeout(r, 150)); // stay well under the platform's rate limit
+    await new Promise((resolve) => setTimeout(resolve, 150));
   }
 
-  log(`Done (${code}). ${nudged} nudged, ${finaled} final, ${skipped} skipped, ${errors} errors.${send ? "" : " (dry run)"}`);
-  return { code, configuredStages, nudged, finaled, skipped, errors };
-}
-
-function normalizeDigits(phone) {
-  return (phone ?? "").replace(/^\+/, "");
+  log("Done (" + code + "). " + summary.nudged + " nudged, " + summary.finaled + " final, " +
+    summary.skipped + " skipped, " + summary.errors + " errors.");
+  return summary;
 }

@@ -1,52 +1,28 @@
-# whatsapp-bitrix-connector
+# WhatsApp–Bitrix connector
 
-Connects TSG's own WhatsApp platform (whatsapp.thesachdevgroup.com) to Bitrix24, independently of the TSG CRM:
+This Node.js service connects TSG's WhatsApp platform to the ACR, GT, and HH Bitrix24 portals. The WhatsApp platform owns lead creation. The connector finds the newest in-progress Bitrix lead that matches the conversation's phone number and maintains a transcript comment on its timeline. Set `PUBLIC_BASE_URL` to add an **Open Live Chat** link.
 
-- **New lead on first contact.** When a WhatsApp message comes in from a phone Bitrix doesn't already have an open Lead for, creates one (matched by phone via `crm.duplicate.findbycomm`).
-- **Welcome template.** Sends an approved WhatsApp template to the customer the moment that new Lead is created (not on every message, and never during backfill).
-- **Chat history in Bitrix.** After every inbound or outbound message, overwrites a configured Lead field with the full conversation transcript, so Bitrix always shows the complete WhatsApp chat.
-- **One-time backfill.** `npm run backfill -- --company=HH` pushes every *existing* conversation into Bitrix the same way (find-or-create lead + write transcript), but never sends a template.
+## Run locally
 
-This service has no database of its own — Bitrix is the system of record. It does not read or write the TSG CRM's Supabase project.
+Use Node.js 22.9 or newer for the npm scripts. Copy `.env.example` to `.env`, fill in the credentials, and run `npm start`. The health endpoint is `GET /healthz`.
 
-## Setup
+- Set the WhatsApp API base URL and per-company API key, WhatsApp webhook secret, and Bitrix inbound webhook URL. The Bitrix credential needs access to read leads and write timeline comments. Lead marker updates also require lead write access. The chat sidebar can resolve assignee names when the credential has access to `user.get`.
+- Register `POST /webhooks/whatsapp-bitrix/<company>` for **Message Received**, **Session Message Sent**, and **Template Message Sent**. A delivery with an unmatched phone leaves Bitrix untouched.
+- Register separate Bitrix `ONCRMLEADADD` and `ONCRMLEADUPDATE` bindings at `POST /webhooks/bitrix-stage/<company>` with their respective application tokens. The lead-add binding can catch up the transcript after the WhatsApp platform creates the lead. It is also the single trigger for the configured welcome. Lead updates can send a configured stage-entry template.
+- Create the Bitrix lead fields `UF_CRM_WA_WELCOMED` and `UF_CRM_NURTURE_LAST_STAGE` for welcome and stage-entry bookkeeping where those workflows are enabled. Use a text field for the stage code. The welcome flag supports text `Y` and Bitrix boolean values.
+- Set `ADMIN_PASSWORD` for the admin API, including lead chat reads and sends. Staff opening a link from Bitrix need this shared key. Restrict its distribution to staff authorized for all connected companies. Stage mappings and onboarding overrides are stored under `CONFIG_DIR`. Mount persistent storage there when your deployment filesystem is ephemeral.
 
-```
-npm install   # no dependencies today, but future-proofs if any get added
-cp .env.example .env
-# fill in .env with real values (never commit it)
-npm start
-```
+## Message Desk
 
-### Required `.env` values, per company you're enabling (GT / HH / ACR)
+Open `/admin/dashboard` for the inbox, or open a linked conversation from Bitrix. Select an approved template and type variable values directly into the message preview. Repeated placeholders share one value. The same editor is available from **New message**. If the workspace offers multiple languages, the picker shows the language next to the template name.
 
-| Variable | Where it comes from |
-|---|---|
-| `WHATSAPP_API_KEY_<CODE>` | whatsapp.thesachdevgroup.com → Settings → API (per workspace) |
-| `WHATSAPP_WEBHOOK_SECRET_<CODE>` | Shown when you add the webhook URL below in that platform's Settings → Webhooks |
-| `BITRIX_WEBHOOK_URL_<CODE>` | Bitrix24 → Applications → Webhooks → Inbound webhook, with `crm` permission (lead read/write, `crm.duplicate.findbycomm`) |
-| `BITRIX_CHAT_FIELD_<CODE>` | The `UF_CRM_*` field code on the Lead entity that holds the chat transcript (Bitrix Settings → CRM → Lead fields, or `crm.lead.fields`) |
-| `BITRIX_WELCOME_TEMPLATE_<CODE>` | An approved template name from `GET /v1/templates`. Leave blank to skip sending (logged as a warning) |
+Use **Templates** to preview messages and configure welcome, stage-entry, nudge, and final templates. Automatic sends can fill customer-name placeholders (`{{1}}`, `{{name}}`, `{{customer_name}}`, or `{{first_name}}`). Templates that require other information are available for manual sending.
 
-### Register the webhook
+## Backfill and follow-ups
 
-In whatsapp.thesachdevgroup.com → Settings → Webhooks, add, per company:
+- `npm run backfill -- --company=HH` syncs transcripts to existing in-progress leads for the first 50 conversations. Use `--limit=<number>` or `--all --yes`. Unmatched conversations are skipped. The backfill issues no lead creates, lead updates, or WhatsApp sends.
+- `npm run nurture -- --company=HH` previews follow-ups. Add `--send` to deliver them. The server also runs this automatically by default, every 20 minutes. Set `NURTURE_AUTOMATION_ENABLED=false` to pause the timer.
+- The latest conversation message must be outbound and within the company's stale cutoff. A nudge waits from that last outbound message. A final waits from the nudge when both are configured, or from the later of the last outbound message and stage entry when only a final is configured.
+- The connector serializes sends by company and normalized phone within a process. It remembers accepted sends in memory while waiting for Bitrix markers or WhatsApp history to catch up. Run a single active connector instance for automatic sending. A process restart after WhatsApp accepts a send but before the marker or history is visible can still leave the outcome ambiguous.
 
-```
-POST https://<wherever-this-is-deployed>/webhooks/whatsapp-bitrix/gt
-POST https://<wherever-this-is-deployed>/webhooks/whatsapp-bitrix/hh
-POST https://<wherever-this-is-deployed>/webhooks/whatsapp-bitrix/acr
-```
-
-Subscribe each to **Message Received**, **Session Message Sent**, and **Template Message Sent**. Do **not** also subscribe to "New Contact Message" — the platform's own docs note it fires in addition to Message Received for the same first message, which would double-process it here.
-
-## Things to verify before trusting this in production
-
-1. **`GET /v1/conversations/:id/messages` response shape.** `formatTranscript()` in `src/whatsapp.mjs` reads defensively across likely field names (`body`/`text`, `direction`/`sender`/`from`, `created_at`/`timestamp`) because this was built without a confirmed sample response. Trigger one real message, check the Bitrix field it writes, and fix the field names there if anything looks blank or says "Unknown".
-2. **`GET /v1/conversations` pagination.** The backfill script (`scripts/backfill.mjs`) currently only fetches one page. If your conversation list is paginated (a `next` cursor, same as the messages endpoint), extend `listConversations()` in `src/whatsapp.mjs` to loop the same way `listConversationMessages()` does, and update the backfill script's `fetchAllConversations()` to use it.
-3. **Bitrix chat field type.** The transcript is written as plain text with `\n` line breaks. If the target field is Bitrix's single-line "string" type rather than "text"/"html", multi-line content may render oddly — worth a test write before enabling for real traffic.
-4. **Welcome template content.** Make sure the template chosen in `BITRIX_WELCOME_TEMPLATE_<CODE>` doesn't need variables this connector doesn't supply (it currently sends with no `variables`).
-
-## Deploying
-
-Plain Node, zero dependencies — runs anywhere Node 20+ runs (a VPS, Railway, etc.). Start command: `npm start`. Health check: `GET /healthz`.
+Run `npm test` for mocked WhatsApp and Bitrix integration checks.

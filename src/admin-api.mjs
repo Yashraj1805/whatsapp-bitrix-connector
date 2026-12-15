@@ -1,20 +1,7 @@
-/**
- * Backs the admin UI (public/admin): lets a non-technical user build the
- * Bitrix-stage -> WhatsApp-template mapping visually instead of editing
- * BITRIX_STAGE_TEMPLATES_<CODE> / BITRIX_STAGE_NURTURE_<CODE> by hand.
- *
- * Every write is validated against what's actually live right now — the
- * company's real Bitrix pipeline stages and the WhatsApp platform's real,
- * APPROVED templates — so the UI can't save a typo'd template name or a
- * stage code that doesn't exist on this portal, which would otherwise only
- * surface later as a failed send in production.
- */
-
-import { whatsAppConfig, listTemplates, listConversations, listConversationMessages, listCampaigns, getLastMessage, sendTemplate } from "./whatsapp.mjs";
+import { whatsAppConfig, getTemplates, isAutomationTemplate, listConversations, listConversationMessages, listCampaigns, getLastMessage, sendTemplate } from "./whatsapp.mjs";
 import {
   bitrixConfig,
   listLeadStatuses,
-  getLeadForStageCheck,
   getLeadDetails,
   getLeadFieldDefs,
   getUserName,
@@ -24,6 +11,7 @@ import {
 import { writeConfigOverrides } from "./config-store.mjs";
 import { withPhoneLock } from "./handlers.mjs";
 import { normalizePhone } from "./phone.mjs";
+import { templateVariables } from "../public/admin/template-format.mjs";
 
 function checkAuth(req) {
   const expected = process.env.ADMIN_PASSWORD;
@@ -32,7 +20,7 @@ function checkAuth(req) {
 }
 
 function json(res, status, body) {
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
 }
 
@@ -56,10 +44,10 @@ async function handleGetState(req, res, code) {
   const bxCfg = bitrixConfig(code);
   if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
 
-  const [stages, templates] = await Promise.all([listLeadStatuses(bxCfg), listTemplates(waCfg)]);
+  const [stages, templates] = await Promise.all([listLeadStatuses(bxCfg), getTemplates(waCfg)]);
   json(res, 200, {
     stages,
-    templates: templates.map((t) => ({ name: t.name, status: t.status, bodyText: t.body_text })),
+    templates,
     config: {
       welcomeTemplate: bxCfg.welcomeTemplate,
       stageTemplates: bxCfg.stageTemplates,
@@ -70,7 +58,7 @@ async function handleGetState(req, res, code) {
 
 function validateTemplateName(name, approvedNames, field) {
   if (name == null || name === "") return null;
-  if (!approvedNames.has(name)) throw new Error(`${field}: "${name}" isn't an APPROVED template on this workspace`);
+  if (!approvedNames.has(name)) throw new Error(`${field}: "${name}" isn't approved for automation. Automation can fill a customer name.`);
   return name;
 }
 
@@ -86,12 +74,12 @@ async function handlePostConfig(req, res, code) {
     return json(res, 400, { error: "Body must be JSON" });
   }
 
-  const [stages, templates] = await Promise.all([listLeadStatuses(bxCfg), listTemplates(waCfg)]);
+  const [stages, templates] = await Promise.all([listLeadStatuses(bxCfg), getTemplates(waCfg)]);
   const validStageIds = new Set(stages.map((s) => s.statusId));
-  const approvedNames = new Set(templates.filter((t) => t.status === "APPROVED").map((t) => t.name));
+  const approvedNames = new Set(templates.filter(isAutomationTemplate).map((t) => t.name));
 
   try {
-    const welcomeTemplate = validateTemplateName(body.welcomeTemplate, approvedNames, "welcomeTemplate");
+    const welcomeTemplate = validateTemplateName(body?.welcomeTemplate, approvedNames, "welcomeTemplate");
 
     const stageTemplates = {};
     for (const [statusId, template] of Object.entries(body.stageTemplates ?? {})) {
@@ -118,6 +106,49 @@ async function handlePostConfig(req, res, code) {
   } catch (e) {
     json(res, 422, { error: e.message });
   }
+}
+
+async function handleGetTemplates(req, res, code) {
+  const waCfg = whatsAppConfig(code);
+  if (!waCfg) return json(res, 404, { error: "Connect this WhatsApp workspace first." });
+  json(res, 200, { templates: await getTemplates(waCfg) });
+}
+
+async function readTemplateSend(req, res, waCfg) {
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    json(res, 400, { error: "Request must contain valid JSON." });
+    return null;
+  }
+
+  if (typeof body?.template !== "string" || !body.template.trim()) {
+    json(res, 422, { error: "Choose an approved template." });
+    return null;
+  }
+
+  const matches = (await getTemplates(waCfg)).filter((template) =>
+    template.status === "APPROVED" && template.name === body.template &&
+    (!body.language || template.language === body.language)
+  );
+  if (matches.length !== 1) {
+    json(res, 422, { error: "Choose an approved template and language from this workspace." });
+    return null;
+  }
+
+  const [template] = matches;
+  const variables = Object.create(null);
+  const supplied = body.variables ?? {};
+  for (const key of templateVariables(template)) {
+    if (!Object.hasOwn(supplied, key) || typeof supplied[key] !== "string" || !supplied[key].trim()) {
+      json(res, 422, { error: `Fill in variable ${key} before sending.` });
+      return null;
+    }
+    variables[key] = supplied[key].trim();
+  }
+
+  return { template: template.name, language: template.language, variables, phone: body.phone };
 }
 
 /** The two URLs a new company's WhatsApp platform / Bitrix portal need to be pointed at — see handleWebhook / handleBitrixStageWebhook in server.mjs. Null when PUBLIC_BASE_URL isn't set (same fallback as chatUrlFor in handlers.mjs). */
@@ -170,11 +201,14 @@ async function handlePostConnection(req, res, code) {
     return json(res, 400, { error: "Body must be JSON" });
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json(res, 422, { error: "Enter the connection details." });
+  }
   const overrides = {};
   const set = (key, value) => {
     if (typeof value === "string" && value.trim()) overrides[key] = value.trim();
   };
-  set("webhookUrl", body.webhookUrl);
+  set("webhookUrl", body?.webhookUrl);
   set("outboundToken", body.outboundToken);
   set("leadAddToken", body.leadAddToken);
   set("whatsappApiKey", body.whatsappApiKey);
@@ -182,9 +216,9 @@ async function handlePostConnection(req, res, code) {
 
   if (overrides.webhookUrl) {
     try {
-      new URL(overrides.webhookUrl);
+      if (new URL(overrides.webhookUrl).protocol !== "https:") throw new Error("HTTPS required");
     } catch {
-      return json(res, 422, { error: "webhookUrl isn't a valid URL" });
+      return json(res, 422, { error: "Enter a valid HTTPS Bitrix webhook URL." });
     }
   }
 
@@ -228,7 +262,7 @@ function buildExtraFields(lead, fieldDefs) {
     if (val) out.push({ label, value: val });
   }
   for (const [code, value] of Object.entries(lead)) {
-    if (!code.startsWith("UF_")) continue;
+    if (!code.startsWith("UF_") || code === "UF_CRM_WA_WELCOMED" || code === "UF_CRM_NURTURE_LAST_STAGE") continue;
     const def = fieldDefs[code];
     const val = formatFieldValue(value, def);
     if (!val) continue;
@@ -249,46 +283,39 @@ function windowIsOpen(messages) {
   return false; // no inbound message at all yet
 }
 
-/**
- * Backs public/admin/chat.html — the chat view opened from a lead's "Open
- * live chat" link in Bitrix (see chatUrlFor() in handlers.mjs). Reply here
- * is template-only for now (no confirmed endpoint yet for a free-text
- * session message on the WhatsApp platform) — same sendTemplate() the rest
- * of the connector uses, so a reply from here looks identical to one sent
- * by the nurture/stage flows.
- */
 async function handleGetChat(req, res, code, leadId) {
   const waCfg = whatsAppConfig(code);
   const bxCfg = bitrixConfig(code);
   if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
 
-  const [lead, details, fieldDefs, stages, templates] = await Promise.all([
-    getLeadForStageCheck(bxCfg, leadId),
+  const [details, fieldDefs, stages, templates] = await Promise.all([
     getLeadDetails(bxCfg, leadId),
     getLeadFieldDefs(bxCfg),
     listLeadStatuses(bxCfg),
-    listTemplates(waCfg),
+    getTemplates(waCfg),
   ]);
-  if (!lead) return json(res, 404, { error: "Lead not found (deleted or converted?)" });
+  if (!details) return json(res, 404, { error: "This Bitrix lead is unavailable." });
 
-  const stageName = stages.find((s) => s.statusId === lead.statusId)?.name ?? lead.statusId;
+  const statusId = details.STATUS_ID;
+  const stageName = stages.find((s) => s.statusId === statusId)?.name ?? statusId;
   const origin = bitrixOrigin(bxCfg);
   const bitrixUrl = origin ? `${origin}/crm/lead/details/${leadId}/` : null;
   const extraFields = details ? buildExtraFields(details, fieldDefs ?? {}) : [];
   const assignedToName = details ? await getUserName(bxCfg, details.ASSIGNED_BY_ID) : null;
 
   let messages = [];
-  if (lead.phone) {
-    const convo = (await listConversations(waCfg, { phone: lead.phone }))[0];
+  const phone = normalizePhone(details.PHONE?.[0]?.VALUE);
+  if (phone) {
+    const convo = (await listConversations(waCfg, { phone }))[0];
     if (convo) messages = (await listConversationMessages(waCfg, convo.id)).slice().reverse(); // oldest-first for display
   }
 
   json(res, 200, {
     lead: {
       id: leadId,
-      name: lead.name,
-      phone: lead.phone,
-      statusId: lead.statusId,
+      name: details.NAME || "",
+      phone,
+      statusId,
       stageName,
       bitrixUrl,
       assignedToName,
@@ -297,66 +324,35 @@ async function handleGetChat(req, res, code, leadId) {
       windowOpen: windowIsOpen(messages),
     },
     messages,
-    templates: templates.map((t) => ({ name: t.name, status: t.status, bodyText: t.body_text })),
+    templates,
   });
 }
 
 async function handlePostChatSend(req, res, code, leadId) {
   const waCfg = whatsAppConfig(code);
   const bxCfg = bitrixConfig(code);
-  if (!waCfg || !bxCfg) return json(res, 404, { error: "Company not configured" });
+  if (!waCfg || !bxCfg) return json(res, 404, { error: "Connect this workspace first." });
 
-  let body;
-  try {
-    body = await readJsonBody(req);
-  } catch {
-    return json(res, 400, { error: "Body must be JSON" });
-  }
-  if (!body.template) return json(res, 422, { error: "template is required" });
+  const input = await readTemplateSend(req, res, waCfg);
+  if (!input) return;
+  const lead = await getLeadDetails(bxCfg, leadId);
+  const phone = normalizePhone(lead?.PHONE?.[0]?.VALUE);
+  if (!phone) return json(res, 404, { error: "Add a valid phone number to this Bitrix lead." });
 
-  const templates = await listTemplates(waCfg);
-  const approved = new Set(templates.filter((t) => t.status === "APPROVED").map((t) => t.name));
-  if (!approved.has(body.template)) return json(res, 422, { error: `"${body.template}" isn't an APPROVED template on this workspace` });
-
-  const lead = await getLeadForStageCheck(bxCfg, leadId);
-  if (!lead?.phone) return json(res, 404, { error: "Lead has no phone number on file" });
-
-  await withPhoneLock(lead.phone.replace(/^\+/, ""), () =>
-    sendTemplate(waCfg, { to: lead.phone, template: body.template, variables: body.variables ?? {} })
-  );
+  await withPhoneLock(code, phone, () => sendTemplate(waCfg, { ...input, to: phone }));
   json(res, 200, { sent: true });
 }
 
-/**
- * Starts a brand-new conversation with a number that has no Bitrix lead yet
- * (the admin page's "start new chat" box, mirroring the reference console's
- * own "Chat with new number" dialer). Can message any number, unlike
- * handlePostChatSend above (locked to one already-existing lead's own
- * phone) — kept behind the admin key for that reason, and kept on the
- * password-gated admin index page rather than the open chat.html page. No
- * Bitrix lookup needed to send: if the customer replies, the normal
- * message.received webhook (handleMessageReceived) creates the lead the
- * same way it does for any other inbound WhatsApp message.
- */
 async function handlePostNewChatSend(req, res, code) {
   const waCfg = whatsAppConfig(code);
-  if (!waCfg) return json(res, 404, { error: "Company not configured" });
+  if (!waCfg) return json(res, 404, { error: "Connect this WhatsApp workspace first." });
 
-  let body;
-  try {
-    body = await readJsonBody(req);
-  } catch {
-    return json(res, 400, { error: "Body must be JSON" });
-  }
-  const phone = normalizePhone(body.phone);
-  if (!phone) return json(res, 422, { error: "phone isn't a recognizable number" });
-  if (!body.template) return json(res, 422, { error: "template is required" });
+  const input = await readTemplateSend(req, res, waCfg);
+  if (!input) return;
+  const phone = normalizePhone(input.phone);
+  if (!phone) return json(res, 422, { error: "Enter a valid phone number with its country code." });
 
-  const templates = await listTemplates(waCfg);
-  const approved = new Set(templates.filter((t) => t.status === "APPROVED").map((t) => t.name));
-  if (!approved.has(body.template)) return json(res, 422, { error: `"${body.template}" isn't an APPROVED template on this workspace` });
-
-  await withPhoneLock(phone.replace(/^\+/, ""), () => sendTemplate(waCfg, { to: phone, template: body.template, variables: body.variables ?? {} }));
+  await withPhoneLock(code, phone, () => sendTemplate(waCfg, { ...input, to: phone }));
   json(res, 200, { sent: true, phone });
 }
 
@@ -393,7 +389,7 @@ async function handleGetRecentChats(req, res, code) {
   if (!waCfg) return json(res, 404, { error: "Company not configured" });
 
   const url = new URL(req.url, "http://localhost");
-  const limit = Math.min(Number(url.searchParams.get("limit")) || 10, 25);
+  const limit = Math.max(1, Math.min(Math.trunc(Number(url.searchParams.get("limit"))) || 10, 25));
   const conversations = (await listConversations(waCfg, {})).slice(0, limit);
 
   const chats = await Promise.all(
@@ -465,32 +461,26 @@ async function handleGetDashboard(req, res) {
 
 /** Returns true if it handled the request (caller should stop routing further). */
 export async function handleAdminApi(req, res, url) {
-  const m = url.match(/^\/admin\/api\/([a-zA-Z]+)\/state$/);
-  const m2 = url.match(/^\/admin\/api\/([a-zA-Z]+)\/config$/);
-  const mChat = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)$/);
-  const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/([^/]+)\/send$/);
+  const m = url.match(/^\/admin\/api\/([a-zA-Z]+)\/templates$/);
+  const mState = url.match(/^\/admin\/api\/([a-zA-Z]+)\/state$/);
+  const mConfig = url.match(/^\/admin\/api\/([a-zA-Z]+)\/config$/);
+  const mChat = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/(\d+)$/);
+  const mChatSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/chat\/(\d+)\/send$/);
   const mNewSend = url.match(/^\/admin\/api\/([a-zA-Z]+)\/send-new$/);
   const mDash = url === "/admin/api/dashboard";
   const mConn = url.match(/^\/admin\/api\/([a-zA-Z]+)\/connection$/);
   const mRecent = url.match(/^\/admin\/api\/([a-zA-Z]+)\/recent-chats$/);
-  if (!m && !m2 && !mChat && !mChatSend && !mNewSend && !mDash && !mConn && !mRecent) return false;
+  if (!m && !mState && !mConfig && !mChat && !mChatSend && !mNewSend && !mDash && !mConn && !mRecent) return false;
 
-  // The chat view/send routes are reached from a link posted into Bitrix
-  // (see chatUrlFor() in handlers.mjs) and are meant to be opened by any
-  // CRE with access to that lead, same as the pre-existing WhatsApp console
-  // link already on these leads — no admin key here. The stage-mapping
-  // config routes (state/config), dashboard (aggregate business data),
-  // recent-chats (same aggregate-view sensitivity as dashboard), connection
-  // (API keys/webhook secrets), and send-new (can message ANY number, not
-  // just one lead's own phone) stay behind the admin key.
-  if ((m || m2 || mNewSend || mDash || mConn || mRecent) && !checkAuth(req)) {
+  if (!checkAuth(req)) {
     json(res, 401, { error: "Bad or missing admin key" });
     return true;
   }
 
   try {
-    if (m && req.method === "GET") await handleGetState(req, res, m[1].toUpperCase());
-    else if (m2 && req.method === "POST") await handlePostConfig(req, res, m2[1].toUpperCase());
+    if (m && req.method === "GET") await handleGetTemplates(req, res, m[1].toUpperCase());
+    else if (mState && req.method === "GET") await handleGetState(req, res, mState[1].toUpperCase());
+    else if (mConfig && req.method === "POST") await handlePostConfig(req, res, mConfig[1].toUpperCase());
     else if (mDash && req.method === "GET") await handleGetDashboard(req, res);
     else if (mRecent && req.method === "GET") await handleGetRecentChats(req, res, mRecent[1].toUpperCase());
     else if (mConn && req.method === "GET") await handleGetConnection(req, res, mConn[1].toUpperCase());

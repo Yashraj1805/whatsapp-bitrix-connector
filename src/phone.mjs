@@ -1,11 +1,14 @@
-/** Normalizes a loosely-formatted Indian/international number to E.164 (e.g. +919810000001), or null if it doesn't look like a phone number. */
+/** Normalizes Indian mobile numbers and international numbers to E.164. */
 export function normalizePhone(input) {
-  const raw = input ?? "";
-  const d = raw.replace(/\D/g, "");
-  if (!d) return null;
-  if (d.length === 10 && /^[6-9]/.test(d)) return `+91${d}`;
-  if (d.length === 11 && /^0[6-9]/.test(d)) return `+91${d.slice(1)}`;
-  if (d.length === 12 && /^91[6-9]/.test(d)) return `+${d}`;
-  if (d.length >= 8 && d.length <= 15 && /^\s*(\+|00)/.test(raw)) return `+${d.replace(/^00/, "")}`;
+  if (typeof input !== "string") return null;
+  const digits = input.replace(/\D/g, "");
+  if (/^\s*(\+|00)/.test(input)) {
+    const international = digits.replace(/^00/, "");
+    return /^[1-9]\d{7,14}$/.test(international) ? `+${international}` : null;
+  }
+
+  if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
+  if (/^0[6-9]\d{9}$/.test(digits)) return `+91${digits.slice(1)}`;
+  if (/^[1-9]\d{10,14}$/.test(digits)) return `+${digits}`;
   return null;
 }

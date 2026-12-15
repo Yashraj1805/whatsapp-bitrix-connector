@@ -3,11 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Connects TSG's own WhatsApp platform to Bitrix24: creates a Lead per WhatsApp contact, sends a welcome template for brand-new leads, and keeps a Bitrix field in sync with the full chat history. No external dependencies — plain Node (18+) http server and global fetch.",
+  "description": "Connects TSG's own WhatsApp platform to Bitrix24: syncs chat history to existing Bitrix leads and lets CREs send approved WhatsApp templates. Uses Node's built-in HTTP server and fetch.",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.9.0"
   },
   "scripts": {
+    "test": "node --test",
     "start": "node --env-file-if-exists=.env src/server.mjs",
     "backfill": "node --env-file-if-exists=.env scripts/backfill.mjs",
     "nurture": "node --env-file-if-exists=.env scripts/nurture.mjs"

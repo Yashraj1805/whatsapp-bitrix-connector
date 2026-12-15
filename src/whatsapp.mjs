@@ -4,6 +4,8 @@
  */
 
 import { readConfigOverrides } from "./config-store.mjs";
+import { normalizePhone } from "./phone.mjs";
+import { templateVariables } from "../public/admin/template-format.mjs";
 
 export function whatsAppConfig(companyCode) {
   const code = companyCode.toUpperCase();
@@ -47,6 +49,45 @@ export async function listTemplates(cfg) {
   return r.data ?? [];
 }
 
+function describeTemplate(template) {
+  const components = Array.isArray(template.components) ? template.components : [];
+  const textFor = (type) => components.find((entry) => entry?.type?.toUpperCase() === type)?.text;
+  const buttons = components.find((entry) => entry?.type?.toUpperCase() === "BUTTONS")?.buttons ?? [];
+  const language = template.language?.code ?? template.language_code ?? template.language;
+  return {
+    name: template.name,
+    language: typeof language === "string" ? language : "en",
+    status: template.status,
+    bodyText: template.body_text ?? textFor("BODY") ?? "",
+    headerText: template.header_text ?? textFor("HEADER") ?? "",
+    footerText: template.footer_text ?? textFor("FOOTER") ?? "",
+    buttons: Array.isArray(buttons) ? buttons.map((button) => ({ text: button.text, url: button.url })) : [],
+  };
+}
+
+export async function getTemplates(waCfg) {
+  return (await listTemplates(waCfg)).map(describeTemplate);
+}
+
+const customerNameKeys = new Set(["1", "name", "customer_name", "first_name"]);
+
+export function isAutomationTemplate(template) {
+  return template.status === "APPROVED" && templateVariables(template).every((key) => customerNameKeys.has(key));
+}
+
+export function sendAutomatedTemplate(cfg, { phone, template, name }) {
+  if (!template || !isAutomationTemplate(template)) {
+    throw new Error("The template must be approved and use only supported customer-name variables.");
+  }
+  const variables = Object.fromEntries(templateVariables(template).map((key) => [key, name || "there"]));
+  return sendTemplate(cfg, { to: phone, template: template.name, language: template.language, variables });
+}
+
+export function findAutomationTemplate(templates, name) {
+  const matches = templates.filter((template) => template.name === name && isAutomationTemplate(template));
+  return matches.find((template) => template.language === "en") ?? (matches.length === 1 ? matches[0] : undefined);
+}
+
 export async function getContactByPhone(cfg, phone) {
   const r = await call(cfg, "GET", `/contacts?phone=${encodeURIComponent(phone.replace(/^\+/, ""))}`);
   return r.data?.[0] ?? null;
@@ -78,8 +119,9 @@ export async function listConversations(cfg, { phone, all = false } = {}) {
     if (!r.data?.length) break;
   }
   if (!phone) return conversations;
-  const target = phone.replace(/^\+/, "");
-  return conversations.filter((c) => (c.phone ?? "").replace(/^\+/, "") === target);
+  const target = normalizePhone(phone);
+  if (!target) return [];
+  return conversations.filter((c) => normalizePhone(c.phone) === target);
 }
 
 /**
