@@ -1,246 +1,156 @@
-const params = new URLSearchParams(location.search);
-const state = {
-  company: (params.get("company") || "ACR").toUpperCase(),
-  leadId: params.get("leadId") || "",
-  pollTimer: null,
-};
+import { api, avatar, byId, company, mountWorkspace, node, renderChats, timeLabel } from "./nav.js";
+import { createComposer } from "./composer.js";
 
-const el = (id) => document.getElementById(id);
+const code = company();
+const leadId = new URLSearchParams(location.search).get("leadId") || "";
+const route = code + "/chat/" + leadId;
+const form = byId("replyForm");
+const composer = createComposer(form);
+const sendStatus = form.querySelector("[data-send-status]");
+const status = byId("pageStatus");
+let chats = [];
+let loaded = false;
+let loading = false;
+let templateSignature = "";
+let messageSignature = "";
 
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
-  return body;
+function renderSidebar() {
+  const query = byId("chatSideSearch").value.trim().toLowerCase();
+  renderChats(byId("chatSideList"), chats.filter((chat) =>
+    [chat.name, chat.phone].some((part) => String(part ?? "").toLowerCase().includes(query))
+  ), code, { activeLead: leadId, compact: true });
 }
 
-function showError(msg) {
-  const box = el("chatError");
-  box.hidden = !msg;
-  box.textContent = msg || "";
-}
-
-function initials(name) {
-  return (name || "?").trim().slice(0, 1).toUpperCase();
-}
-
-function escapeHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-function renderHeader(lead) {
-  el("chatAvatar").textContent = initials(lead.name);
-  el("chatName").textContent = lead.name || "(no name)";
-  el("chatLeadPill").textContent = `Lead #${lead.id}`;
-  el("chatPhone").textContent = lead.phone || "no phone on file";
-  const link = el("bitrixLink");
-  if (lead.bitrixUrl) {
-    link.href = lead.bitrixUrl;
-    link.hidden = false;
-  } else {
-    link.hidden = true;
+function renderLead(lead) {
+  const name = lead.name || lead.phone || "Unnamed lead";
+  byId("chatAvatar").replaceChildren(avatar(name));
+  byId("chatName").textContent = name;
+  byId("chatPhone").textContent = lead.phone || "No phone on file";
+  const link = byId("bitrixLink");
+  link.hidden = !lead.bitrixUrl;
+  if (lead.bitrixUrl) link.href = lead.bitrixUrl;
+  const details = byId("leadFields");
+  details.replaceChildren();
+  const fields = [
+    ["Lead", "#" + lead.id], ["Stage", lead.stageName || "—"],
+    ["Assigned to", lead.assignedToName || lead.assignedToId || "—"],
+    ...(lead.extraFields ?? []).map((field) => [field.label, field.value]),
+  ];
+  for (const [label, value] of fields) {
+    const entry = node("div", "lead-field");
+    entry.append(node("dt", "", label), node("dd", "", value));
+    details.append(entry);
   }
+  const windowStatus = byId("windowStatus");
+  windowStatus.textContent = lead.windowOpen ? "Reply window open" : "Template required";
+  windowStatus.classList.toggle("positive", lead.windowOpen);
 }
 
-/** A long CRM link reads better as a short label than as raw text filling the sidebar. */
-function renderFieldValue(value) {
-  if (/^https?:\/\//i.test(value)) return `<a href="${escapeHtml(value)}" target="_blank" rel="noopener">Open &#8599;</a>`;
-  return escapeHtml(value);
-}
-
-function renderDetails(lead) {
-  el("detailLeadId").textContent = `#${lead.id}`;
-  el("detailStage").innerHTML = `<span class="stage-badge">${escapeHtml(lead.stageName)}</span>`;
-  el("detailAssigned").textContent = lead.assignedToName || lead.assignedToId || "—";
-
-  const extra = lead.extraFields || [];
-  const moreToggle = el("moreToggle");
-  const moreList = el("chatExtraDetails");
-  if (extra.length === 0) {
-    moreToggle.hidden = true;
-    moreList.hidden = true;
-    return;
-  }
-  moreToggle.hidden = false;
-  moreList.innerHTML = extra.map((f) => `<dt>${escapeHtml(f.label)}</dt><dd>${renderFieldValue(f.value)}</dd>`).join("");
-}
-
-function messageBody(m) {
-  return m.body ?? m.text ?? (m.template ? `[Template: ${m.template}]` : `[${m.type ?? "message"}]`);
-}
-
-function isOutbound(m) {
-  return m.direction === "out" || m.sender === "business" || m.from === "business";
-}
-
-/** The platform's /messages endpoint doesn't expose a per-template name, only `type` — so an outbound template message gets a generic tag, not the specific template's name. */
-function bubbleTag(m, out) {
-  if (!out || m.type !== "template") return "";
-  return `<div class="bubble-tag">TEMPLATE</div>`;
-}
-
-function statusTicks(m, out) {
-  if (!out) return "";
-  if (m.status === "failed") return `<span class="ticks failed">&#9888; Failed</span>`;
-  if (m.status === "read") return `<span class="ticks read">&#10003;&#10003;</span>`;
-  if (m.status === "delivered") return `<span class="ticks">&#10003;&#10003;</span>`;
-  if (m.status === "sent") return `<span class="ticks">&#10003;</span>`;
-  return "";
-}
-
-function dateKey(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toDateString();
-}
-
-function formatDateDivider(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function formatTime(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+function messageText(message) {
+  if (message.body || message.text) return message.body || message.text;
+  if (typeof message.template === "string") return message.template;
+  const labels = { image: "Photo", video: "Video", document: "Document", audio: "Audio message", sticker: "Sticker" };
+  return labels[message.type] ?? "Message";
 }
 
 function renderThread(messages) {
-  const thread = el("chatThread");
-  const wasAtBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 40;
+  const thread = byId("chatThread");
+  const signature = JSON.stringify(messages);
+  if (signature === messageSignature) return;
+  const shouldScroll = !loaded || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 64;
+  messageSignature = signature;
+
+  const content = node("div", "thread-content");
+  if (!messages.length) content.append(node("p", "thread-empty", "No messages yet. Choose an approved template to start the conversation."));
   let lastDate = "";
-  const rows = messages
-    .map((m) => {
-      const out = isOutbound(m);
-      const when = m.created_at ?? m.timestamp ?? "";
-      const key = dateKey(when);
-      let divider = "";
-      if (key && key !== lastDate) {
-        divider = `<div class="date-divider"><span>${formatDateDivider(when)}</span></div>`;
-        lastDate = key;
-      }
-      return `${divider}<div class="bubble-row ${out ? "out" : "in"}">
-        <div class="bubble">${bubbleTag(m, out)}${escapeHtml(messageBody(m))}<div class="bubble-time">${formatTime(when)} ${statusTicks(m, out)}</div></div>
-      </div>`;
-    })
-    .join("");
-  thread.innerHTML = `<div class="thread-inner">${rows}</div>`;
-  if (wasAtBottom || messages.length) thread.scrollTop = thread.scrollHeight;
+  for (const message of messages) {
+    const date = message.created_at ?? message.timestamp;
+    const label = timeLabel(date, "date");
+    if (label && label !== lastDate) {
+      content.append(node("div", "day-divider", label));
+      lastDate = label;
+    }
+    const outbound = message.direction === "out" || message.sender === "business" || message.from === "business";
+    const row = node("div", outbound ? "message-row outgoing" : "message-row incoming");
+    const bubble = node("div", "message-bubble");
+    if (message.type === "template") bubble.append(node("span", "message-type", "Template"));
+    bubble.append(node("div", "message-text", messageText(message)));
+    const meta = node("div", "message-meta");
+    meta.append(node("time", "", timeLabel(date, "time")));
+    if (outbound && message.status) {
+      const labels = { failed: "Failed", read: "Read", delivered: "Delivered", sent: "Sent" };
+      if (labels[message.status]) meta.append(node("span", message.status === "failed" ? "error" : "", labels[message.status]));
+    }
+    bubble.append(meta);
+    row.append(bubble);
+    content.append(row);
+  }
+  thread.replaceChildren(content);
+  if (shouldScroll) thread.scrollTop = thread.scrollHeight;
 }
 
-function renderWindowState(windowOpen) {
-  el("windowBanner").hidden = windowOpen;
-}
-
-function renderTemplates(selectEl, templates, defaultName) {
-  const approved = templates.filter((t) => t.status === "APPROVED");
-  selectEl.innerHTML = approved.map((t) => `<option value="${t.name}" ${t.name === defaultName ? "selected" : ""}>${t.name}</option>`).join("");
-}
-
-async function load() {
-  showError("");
-  el("chatLoading").hidden = false;
-  el("chatMain").hidden = true;
+async function load({ refreshSidebar = false } = {}) {
+  if (!/^\d+$/.test(leadId)) {
+    status.textContent = "Open a linked conversation from the inbox or Bitrix.";
+    return;
+  }
+  if (loading) return;
+  loading = true;
+  if (!loaded) status.textContent = "Loading conversation…";
+  if (refreshSidebar) {
+    api(code + "/recent-chats?limit=25").then((data) => {
+      chats = data.chats;
+      renderSidebar();
+    }).catch(() => byId("chatSideList").replaceChildren(node("p", "empty-state", "Recent chats are unavailable.")));
+  }
   try {
-    const data = await api(`/admin/api/${state.company}/chat/${state.leadId}`);
-    state.lastData = data;
-    renderHeader(data.lead);
-    renderDetails(data.lead);
-    renderThread(data.messages);
-    renderTemplates(el("templateSelect"), data.templates);
-    renderTemplates(el("newChatTemplate"), data.templates);
-    renderWindowState(data.lead.windowOpen);
-    el("variableInput").value = data.lead.name || "";
-    el("chatMain").hidden = false;
-  } catch (e) {
-    showError(e.message);
+    const { lead, messages, templates } = await api(route);
+    renderLead(lead);
+    renderThread(messages);
+    const nextSignature = JSON.stringify(templates);
+    if (templateSignature !== nextSignature) {
+      composer.setTemplates(templates);
+      templateSignature = nextSignature;
+    }
+    form.hidden = !lead.phone;
+    loaded = true;
+    status.textContent = lead.phone ? "" : "Add a phone number in Bitrix to send a template.";
+  } catch (error) {
+    status.textContent = error.message;
   } finally {
-    el("chatLoading").hidden = true;
+    loading = false;
   }
 }
 
-el("replyForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const template = el("templateSelect").value;
-  if (!template) return;
-  const status = el("sendStatus");
-  const btn = el("sendBtn");
-  btn.disabled = true;
-  status.textContent = "Sending…";
-  status.className = "save-status";
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  composer.setBusy(true);
+  sendStatus.textContent = "Sending…";
   try {
-    await api(`/admin/api/${state.company}/chat/${state.leadId}/send`, {
-      method: "POST",
-      body: JSON.stringify({ template, variables: { 1: el("variableInput").value || "there" } }),
-    });
-    status.textContent = "Sent.";
-    status.className = "save-status ok";
-    setTimeout(load, 1500); // let the platform register the send before refetching
-  } catch (err) {
-    status.textContent = err.message;
-    status.className = "save-status error";
+    await api(route + "/send", { method: "POST", body: JSON.stringify(composer.payload()) });
+    composer.clear();
+    sendStatus.textContent = "Template sent.";
+    setTimeout(() => load({ refreshSidebar: true }), 900);
+  } catch (error) {
+    sendStatus.textContent = error.message;
   } finally {
-    btn.disabled = false;
+    composer.setBusy(false);
   }
 });
 
-// ---- Sidebar collapse (narrow screens) and "more CRM details" toggle ----
-el("sidebarToggle").addEventListener("click", () => {
-  const body = el("sidebarBody");
-  const collapsed = body.classList.toggle("collapsed");
-  el("sidebarChevron").innerHTML = collapsed ? "&#9656;" : "&#9662;";
-});
-
-el("moreToggle").addEventListener("click", () => {
-  const list = el("chatExtraDetails");
-  const nowHidden = !list.hidden;
-  list.hidden = nowHidden;
-  el("moreChevron").innerHTML = nowHidden ? "&#9656;" : "&#9662;";
-});
-
-// ---- "Chat with new number" dialog ----
-el("newChatTrigger").addEventListener("click", () => {
-  const savedKey = localStorage.getItem("adminKey") || "";
-  el("newChatAdminKey").value = savedKey;
-  el("newChatAdminKey").hidden = Boolean(savedKey);
-  el("newChatStatus").textContent = "";
-  el("newChatDialog").showModal();
-});
-
-el("newChatCancel").addEventListener("click", () => el("newChatDialog").close());
-
-el("newChatForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const phone = el("newChatPhone").value.trim();
-  const template = el("newChatTemplate").value;
-  const adminKey = el("newChatAdminKey").value.trim();
-  if (!phone || !template) return;
-  const status = el("newChatStatus");
-  status.textContent = "Sending…";
-  status.className = "save-status";
-  try {
-    await api(`/admin/api/${state.company}/send-new`, {
-      method: "POST",
-      headers: { "x-admin-key": adminKey },
-      body: JSON.stringify({ phone, template, variables: { 1: el("newChatVariable").value || "there" } }),
-    });
-    if (adminKey) localStorage.setItem("adminKey", adminKey);
-    status.textContent = "Sent.";
-    status.className = "save-status ok";
-  } catch (err) {
-    status.textContent = err.message;
-    status.className = "save-status error";
-  }
-});
-
-if (!state.leadId) {
-  showError("No leadId in the URL — open this page from a lead's \"Open live chat\" link in Bitrix.");
-} else {
-  load();
-}
-
-// Lightweight live feel — refetch periodically while the tab is open.
-state.pollTimer = setInterval(() => {
-  if (state.leadId && document.visibilityState === "visible") load();
+const detailsToggle = byId("detailsToggle");
+const detailPanel = byId("leadDetails");
+const setDetails = (open) => {
+  detailPanel.hidden = !open;
+  detailsToggle.setAttribute("aria-expanded", String(open));
+  byId("workspaceContent").classList.toggle("show-details", open);
+};
+detailsToggle.addEventListener("click", () => setDetails(detailPanel.hidden));
+setDetails(matchMedia("(min-width: 1180px)").matches);
+byId("chatWorkspaceName").textContent = code + " workspace";
+byId("backToInbox").href = "/admin/dashboard?company=" + code;
+byId("chatSideSearch").addEventListener("input", renderSidebar);
+mountWorkspace("inbox", () => load({ refreshSidebar: true }));
+setInterval(() => {
+  if (loaded && !byId("workspaceContent").hidden && document.visibilityState === "visible") load();
 }, 15000);

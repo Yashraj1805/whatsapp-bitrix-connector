@@ -1,88 +1,74 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>WhatsApp ↔ Bitrix — Dashboard</title>
-<link rel="stylesheet" href="/admin/style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Inbox | Message Desk</title>
+  <link rel="stylesheet" href="/admin/style.css">
 </head>
-<body data-page="dashboard">
-
-<div class="mobile-topbar">
-  <button class="nav-toggle" id="navToggle" aria-label="Open menu">☰</button>
-  <span class="brand-mini">WhatsApp ↔ Bitrix</span>
-</div>
-<div class="sidebar-overlay" id="sidebarOverlay"></div>
-
-<div class="shell">
-  <nav class="sidebar" id="sidebar">
-    <div class="sidebar-brand">
-      <div class="brand-mark">WB</div>
-      <div>
-        <p class="brand-name">WhatsApp ↔ Bitrix</p>
-        <p class="subtitle">Connector console</p>
-      </div>
-    </div>
-    <div class="nav-section-label">Console</div>
-    <a class="nav-link" data-page="dashboard" href="/admin/dashboard"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span> Dashboard</a>
-    <a class="nav-link" data-page="stage" href="/admin"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></span> Stage mapping</a>
-    <a class="nav-link" data-page="onboarding" href="/admin/onboarding"><span class="nav-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span> Add company</a>
-    <div class="sidebar-footer">Connects each company's Bitrix24 portal to whatsapp.thesachdevgroup.com.</div>
-  </nav>
-
-  <div class="main">
-    <div class="main-inner">
-
-      <header class="page-head">
-        <h1>Dashboard</h1>
-        <p class="hint">Live chat and campaign counts across every connected company.</p>
-      </header>
-
-      <div id="loading" class="panel muted">Loading…</div>
-      <div id="errorBox" class="panel error" hidden></div>
-
-      <section id="content" hidden>
-
-        <div class="panel">
-          <h2>All companies</h2>
-          <div class="stat-grid" id="totalsGrid"></div>
+<body class="console-page">
+  <header id="workspaceNav" class="workspace-nav"></header>
+  <main id="workspaceContent" class="workspace" hidden>
+    <header class="page-header">
+      <div><h1>Inbox</h1><p class="muted">Customer conversations and follow-ups</p></div>
+      <div class="page-actions"><label class="company-field"><span>Company</span><select id="companySelect"></select></label><button id="newChatButton" class="button primary" type="button">New message</button></div>
+    </header>
+    <p id="pageStatus" class="status" role="status"></p>
+    <div class="inbox-grid">
+      <section class="surface inbox-panel" aria-labelledby="conversationHeading">
+        <header class="section-header"><div><h2 id="conversationHeading">Conversations</h2><p class="muted">Recent WhatsApp chats</p></div><button id="refreshInbox" class="button secondary" type="button">Refresh</button></header>
+        <div class="inbox-controls">
+          <label class="grow"><span class="sr-only">Search recent conversations</span><input id="chatSearch" type="search" placeholder="Search by name, phone or message"></label>
+          <div class="filters" aria-label="Conversation filter">
+            <button class="button filter" type="button" data-filter="all" aria-pressed="true">All</button>
+            <button class="button filter" type="button" data-filter="unread" aria-pressed="false">Unread</button>
+            <button class="button filter" type="button" data-filter="linked" aria-pressed="false">Linked</button>
+          </div>
         </div>
-
-        <div class="panel">
-          <h2>Start a new chat</h2>
-          <p class="hint">For a number with no Bitrix lead yet. If they reply, a lead gets created automatically — same as any other inbound WhatsApp message.</p>
-          <form id="newChatForm" class="inline-actions">
-            <label class="sr-only" for="newChatCompany">Company</label>
-            <select id="newChatCompany"></select>
-            <label class="sr-only" for="newChatPhone">Phone number</label>
-            <input type="text" id="newChatPhone" placeholder="+91XXXXXXXXXX" style="width:160px" />
-            <label class="sr-only" for="newChatTemplate">Template</label>
-            <select id="newChatTemplate"><option value="">— select company —</option></select>
-            <label class="sr-only" for="newChatVariable">Customer name</label>
-            <input type="text" id="newChatVariable" placeholder="Name (for {{1}})" style="width:140px" />
-            <button type="submit">Send</button>
-            <span id="newChatStatus" class="save-status"></span>
-          </form>
-        </div>
-
-        <div id="companyPanels"></div>
-
+        <div id="recentChats" class="conversation-list"></div>
       </section>
+      <aside class="inbox-aside">
+        <section class="surface overview-panel" aria-labelledby="overviewHeading">
+          <header class="section-header"><h2 id="overviewHeading">Workspace activity</h2></header>
+          <dl id="activityStats" class="metrics"></dl>
+          <form id="findLeadForm" class="lead-search">
+            <label><span>Open by Bitrix lead ID</span><input id="findLead" type="text" inputmode="numeric" pattern="[0-9]+" required placeholder="Lead ID"></label>
+            <button class="button secondary" type="submit">Open chat</button>
+          </form>
+        </section>
+        <section class="surface" aria-labelledby="campaignHeading">
+          <header class="section-header"><h2 id="campaignHeading">Campaigns</h2></header>
+          <div id="campaignList" class="campaign-list"></div>
+        </section>
+      </aside>
     </div>
-  </div>
-</div>
-
-<dialog id="authDialog">
-  <form id="authForm">
-    <h2>Admin key</h2>
-    <p class="hint">Ask whoever deployed the connector for this.</p>
-    <label class="sr-only" for="authInput">Admin key</label>
-    <input type="password" id="authInput" placeholder="Admin key" autocomplete="off" />
-    <button type="submit">Continue</button>
+    <dialog id="newChatDialog" class="modal wide-modal">
+      <form id="newChatForm" class="form-stack">
+        <div class="dialog-heading"><div><h2>New message</h2><p id="newChatCompany" class="muted"></p></div><button id="closeNewChat" class="button secondary" type="button">Close</button></div>
+        <label><span>Recipient phone</span><input id="newChatPhone" type="tel" placeholder="+91 98765 43210" autocomplete="tel" required></label>
+        <div class="composer-picker">
+      <label><span>Approved template</span><select data-template-picker required></select></label>
+    </div>
+    <div class="template-preview" data-template-preview hidden></div>
+    <div class="composer-footer">
+      <p class="status" data-send-status role="status"></p>
+      <button class="button primary" type="submit" disabled>Send template</button>
+    </div>
+      </form>
+    </dialog>
+  </main>
+<dialog id="chatAuthDialog" class="modal">
+  <form id="authForm" class="form-stack">
+    <div class="brand-mark" aria-hidden="true">W</div>
+    <h2>Unlock Message Desk</h2>
+    <p class="muted">Enter your team's access key.</p>
+    <label for="authInput">Access key</label>
+    <input id="authInput" type="password" autocomplete="current-password" required>
+    <p id="authStatus" class="status error" role="status"></p>
+    <button class="button primary" type="submit">Unlock workspace</button>
   </form>
 </dialog>
-
-<script src="/admin/nav.js"></script>
-<script src="/admin/dashboard.js"></script>
+  <script type="module" src="/admin/dashboard.js"></script>
 </body>
 </html>

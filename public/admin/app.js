@@ -1,166 +1,148 @@
-const state = {
-  company: getCompany(),
-  adminKey: localStorage.getItem("adminKey") || "",
-  data: null, // { stages, templates, config }
-};
+import { api, byId, company, companyPicker, formatTemplateName, mountWorkspace, node } from "./nav.js";
+import { renderTemplate, templateLabel } from "./composer.js";
+import { templateVariables } from "./template-format.mjs";
 
-const el = (id) => document.getElementById(id);
+let templates = [];
+let selected;
+let rows = [];
+let loadVersion = 0;
+const status = byId("pageStatus");
+const saveStatus = byId("saveStatus");
+const configForm = byId("automationForm");
 
-function showAuthDialog() {
-  el("authDialog").showModal();
+function showPreview(template) {
+  const target = byId("libraryPreview");
+  byId("templateMeta").textContent = template ? templateLabel(template) : "";
+  if (template) renderTemplate(target, template);
+  else target.replaceChildren(node("p", "muted", "Choose a template to see its message."));
 }
 
-el("authForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const key = el("authInput").value.trim();
-  if (!key) return;
-  state.adminKey = key;
-  localStorage.setItem("adminKey", key);
-  el("authDialog").close();
-  loadState();
-});
-
-document.querySelectorAll("#companySwitch button").forEach((btn) => {
-  if (btn.dataset.company === state.company) btn.classList.add("active");
-  else btn.classList.remove("active");
-  btn.addEventListener("click", () => {
-    if (btn.classList.contains("active")) return;
-    document.querySelectorAll("#companySwitch button").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    state.company = btn.dataset.company;
-    setCompany(state.company);
-    history.replaceState(null, "", `/admin?company=${state.company}`);
-    loadState();
-  });
-});
-
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", "x-admin-key": state.adminKey, ...(options.headers || {}) },
-  });
-  if (res.status === 401) {
-    localStorage.removeItem("adminKey");
-    state.adminKey = "";
-    showAuthDialog();
-    throw new Error("Admin key rejected");
+function showLibrary() {
+  const query = byId("templateSearch").value.trim().toLowerCase();
+  const entries = templates.filter((entry) =>
+    [entry.name, formatTemplateName(entry.name), entry.language, entry.bodyText].some((value) => value?.toLowerCase().includes(query))
+  );
+  const list = byId("templateList");
+  list.replaceChildren();
+  if (!entries.length) list.append(node("p", "empty-state", "No templates match your search."));
+  if (!entries.includes(selected)) selected = entries[0];
+  for (const entry of entries) {
+    const button = node("button", "template-list-row");
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(selected === entry));
+    button.append(node("span", "truncate", templateLabel(entry)), node("span", entry.status === "APPROVED" ? "chip positive" : "chip", entry.status?.toLowerCase() || "unknown"));
+    button.addEventListener("click", () => {
+      selected = entry;
+      for (const sibling of list.querySelectorAll("button")) sibling.setAttribute("aria-pressed", String(sibling === button));
+      showPreview(entry);
+    });
+    list.append(button);
   }
-  const body = await res.json();
-  if (!res.ok) throw new Error(body.error || `Request failed (${res.status})`);
-  return body;
+  showPreview(selected);
 }
 
-function showError(msg) {
-  const box = el("errorBox");
-  box.hidden = !msg;
-  box.textContent = msg || "";
-}
-
-function templateOptions(templates, selected) {
-  const approved = templates.filter((t) => t.status === "APPROVED");
-  let html = `<option value="">— none —</option>`;
-  for (const t of approved) {
-    html += `<option value="${t.name}" ${t.name === selected ? "selected" : ""}>${t.name}</option>`;
+function populate(select, current) {
+  const names = new Set();
+  for (const template of templates) {
+    if (template.status === "APPROVED" && templateVariables(template).every((key) =>
+      ["1", "name", "customer_name", "first_name"].includes(key)
+    )) names.add(template.name);
   }
-  return html;
+  select.replaceChildren(new Option("Off", ""));
+  for (const name of names) select.add(new Option(formatTemplateName(name), name));
+  if (current && !names.has(current)) select.add(new Option(current + " (unavailable)", current));
+  select.value = current || "";
 }
 
-function renderStageRows(data) {
-  const { stages, templates, config } = data;
-  el("stageRows").innerHTML = stages
-    .map((s) => {
-      const entry = config.stageTemplates[s.statusId] || "";
-      const nurture = config.stageNurture[s.statusId] || {};
-      return `
-        <tr data-status="${s.statusId}">
-          <td data-label="Stage"><span class="stage-name">${s.name}</span><span class="stage-id">${s.statusId}</span></td>
-          <td data-label="Entry template"><select class="entry-select">${templateOptions(templates, entry)}</select></td>
-          <td data-label="Nudge template"><select class="nudge-select">${templateOptions(templates, nurture.nudgeTemplate || "")}</select></td>
-          <td data-label="Nudge after"><div class="hrs-cell"><input type="number" class="nudge-hours" min="1" value="${nurture.nudgeHours ?? 6}" aria-label="Nudge after, hours" /></div></td>
-          <td data-label="Final template"><select class="final-select">${templateOptions(templates, nurture.finalTemplate || "")}</select></td>
-          <td data-label="Final after"><div class="hrs-cell"><input type="number" class="final-hours" min="1" value="${nurture.finalHours ?? 24}" aria-label="Final after, hours" /></div></td>
-        </tr>`;
-    })
-    .join("");
+function labeled(label, input) {
+  const wrapper = node("label");
+  wrapper.append(node("span", "", label), input);
+  return wrapper;
 }
 
-function renderTemplateList(templates) {
-  el("templateList").innerHTML = templates
-    .map((t) => `<span class="tpl-badge ${t.status}">${t.name} · ${t.status}</span>`)
-    .join("");
+function setupAutomation(data) {
+  populate(byId("welcomeTemplate"), data.config.welcomeTemplate);
+  rows = [];
+  const container = byId("stageRows");
+  container.replaceChildren();
+  for (const stage of data.stages) {
+    const config = data.config.stageNurture[stage.statusId] ?? {};
+    const group = node("fieldset", "sequence");
+    group.append(node("legend", "", stage.name));
+    const entry = node("select");
+    const nudge = node("select");
+    const final = node("select");
+    populate(entry, data.config.stageTemplates[stage.statusId]);
+    populate(nudge, config.nudgeTemplate);
+    populate(final, config.finalTemplate);
+    const fields = node("div", "sequence-fields");
+    const hours = (value) => {
+      const input = node("input");
+      Object.assign(input, { type: "number", min: 0.1, step: "any", required: true, value });
+      return input;
+    };
+    const nudgeHours = hours(config.nudgeHours ?? 6);
+    const finalHours = hours(config.finalHours ?? 24);
+    fields.append(labeled("On stage entry", entry), labeled("Nudge", nudge), labeled("Nudge after (hours)", nudgeHours),
+      labeled("Final message", final), labeled("Final after (hours)", finalHours));
+    group.append(fields);
+    container.append(group);
+    rows.push({ id: stage.statusId, entry, nudge, final, nudgeHours, finalHours });
+  }
+  byId("automationPanel").hidden = false;
 }
 
-function renderWelcomeTemplate(data) {
-  el("welcomeTemplate").innerHTML = templateOptions(data.templates, data.config.welcomeTemplate || "");
-}
-
-async function loadState() {
-  showError("");
-  el("loading").hidden = false;
-  el("content").hidden = true;
+async function load(code = company()) {
+  const version = ++loadVersion;
+  byId("automationPanel").hidden = true;
+  status.textContent = "Loading templates…";
+  saveStatus.textContent = "";
+  templates = [];
+  selected = null;
+  showLibrary();
   try {
-    const data = await api(`/admin/api/${state.company}/state`);
-    state.data = data;
-    renderWelcomeTemplate(data);
-    renderStageRows(data);
-    renderTemplateList(data.templates);
-    el("content").hidden = false;
-  } catch (e) {
-    if (e.message !== "Admin key rejected") showError(e.message);
-  } finally {
-    el("loading").hidden = true;
-  }
-}
-
-function collectPayload() {
-  const welcomeTemplate = el("welcomeTemplate").value || null;
-  const stageTemplates = {};
-  const stageNurture = {};
-
-  document.querySelectorAll("#stageRows tr").forEach((row) => {
-    const statusId = row.dataset.status;
-    const entry = row.querySelector(".entry-select").value;
-    if (entry) stageTemplates[statusId] = entry;
-
-    const nudgeTemplate = row.querySelector(".nudge-select").value || null;
-    const finalTemplate = row.querySelector(".final-select").value || null;
-    if (nudgeTemplate || finalTemplate) {
-      stageNurture[statusId] = {
-        nudgeTemplate,
-        nudgeHours: Number(row.querySelector(".nudge-hours").value),
-        finalTemplate,
-        finalHours: Number(row.querySelector(".final-hours").value),
-      };
+    const data = await api(code + "/state");
+    if (version !== loadVersion) return;
+    templates = data.templates;
+    showLibrary();
+    setupAutomation(data);
+    status.textContent = "";
+  } catch {
+    try {
+      const data = await api(code + "/templates");
+      if (version !== loadVersion) return;
+      templates = data.templates;
+      showLibrary();
+      status.textContent = "Connect Bitrix to manage automatic messages.";
+    } catch (error) {
+      if (version === loadVersion) status.textContent = error.message;
     }
-  });
-
-  return { welcomeTemplate, stageTemplates, stageNurture };
+  }
 }
 
-el("saveBtn").addEventListener("click", async () => {
-  const btn = el("saveBtn");
-  const status = el("saveStatus");
-  btn.disabled = true;
-  status.textContent = "Saving…";
-  status.className = "save-status";
+configForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = company();
+  const button = configForm.querySelector("[type=submit]");
+  button.disabled = true;
+  saveStatus.textContent = "Saving…";
+  const stageTemplates = Object.fromEntries(rows.filter((row) => row.entry.value).map((row) => [row.id, row.entry.value]));
+  const stageNurture = Object.fromEntries(rows.filter((row) => row.nudge.value || row.final.value).map((row) => [row.id, {
+    nudgeTemplate: row.nudge.value || null, nudgeHours: Number(row.nudgeHours.value),
+    finalTemplate: row.final.value || null, finalHours: Number(row.finalHours.value),
+  }]));
   try {
-    await api(`/admin/api/${state.company}/config`, { method: "POST", body: JSON.stringify(collectPayload()) });
-    status.textContent = "Saved — takes effect immediately, no restart needed.";
-    status.className = "save-status ok";
-  } catch (e) {
-    status.textContent = e.message;
-    status.className = "save-status error";
+    await api(code + "/config", {
+      method: "POST", body: JSON.stringify({ welcomeTemplate: byId("welcomeTemplate").value || null, stageTemplates, stageNurture }),
+    });
+    if (code === company()) saveStatus.textContent = "Automation saved.";
+  } catch (error) {
+    if (code === company()) saveStatus.textContent = error.message;
   } finally {
-    btn.disabled = false;
+    button.disabled = false;
   }
 });
 
-el("openChatForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const leadId = el("openChatLeadId").value.trim();
-  if (!leadId) return;
-  window.open(`/admin/chat?company=${state.company}&leadId=${encodeURIComponent(leadId)}`, "_blank");
-});
-
-if (!state.adminKey) showAuthDialog();
-else loadState();
+byId("templateSearch").addEventListener("input", showLibrary);
+companyPicker(byId("companySelect"), load);
+mountWorkspace("templates", load);
